@@ -282,6 +282,7 @@ export function BoardShelfApp() {
   const [bggQuery, setBggQuery] = useState("");
   const [bggCandidates, setBggCandidates] = useState<Array<{ id: string; title: string; year?: string; type?: string }>>([]);
   const [loadingBgg, setLoadingBgg] = useState(false);
+  const bggRequestRef = useRef<AbortController | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [photoCaption, setPhotoCaption] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -547,6 +548,9 @@ export function BoardShelfApp() {
   }
 
   function resetRegistrationState() {
+    bggRequestRef.current?.abort();
+    setLoadingBgg(false);
+    setBggCandidates([]);
     skipNextSearchQueryRef.current = null;
     setQuery("");
     setCandidates([]);
@@ -582,6 +586,9 @@ export function BoardShelfApp() {
   }
 
   function chooseCandidate(candidate: BoardlifeSearchResult) {
+    bggRequestRef.current?.abort();
+    setLoadingBgg(false);
+    setBggCandidates([]);
     if (collection.some((game) => game.id === candidate.id)) {
       messageApi.info("이미 등록되어 있습니다.");
       return;
@@ -601,6 +608,7 @@ export function BoardShelfApp() {
         if (!response.ok) throw new Error("상세 조회 실패");
         const resolved = { ...candidate, ...detail, image: detail.image || candidate.image, thumbnail: detail.thumbnail || candidate.thumbnail };
         setSelected(resolved);
+        setBggQuery(resolved.englishTitle || resolved.title);
         if (!resolved.minPlayers || !resolved.maxPlayers || !resolved.playTime || !resolved.minAge) {
           messageApi.warning("상세정보 일부를 가져오지 못했습니다. 빈 항목을 확인하고 직접 입력해 주세요.");
         }
@@ -611,6 +619,7 @@ export function BoardShelfApp() {
         messageApi.error("상세 정보를 읽지 못했습니다. 직접 입력할 수 있습니다.");
         const fallback: BoardGameMetadata = { ...candidate, sourceUrl: `https://boardlife.co.kr/game/${candidate.id}`, sourceFetchedAt: new Date().toISOString() };
         setSelected(fallback);
+        setBggQuery(fallback.englishTitle || fallback.title);
         form.setFieldsValue({ ...fallback, tags: [], personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags: [], complexity: fallback.complexity, playTime: fallback.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
         void searchRelatedVideos(fallback, true);
       }
@@ -618,11 +627,13 @@ export function BoardShelfApp() {
   }
 
   function editGame(game: CollectionGame) {
+    bggRequestRef.current?.abort();
+    setLoadingBgg(false);
+    setBggCandidates([]);
     const previousPage = activeMenuRef.current;
     editReturnTargetRef.current = { key: previousPage, gameId: previousPage === "detail" ? game.id : undefined };
     setSelected(game);
     setBggQuery(game.englishTitle || game.title);
-    setBggCandidates([]);
     setQuery("");
     form.setFieldsValue({ ...game, recommendationWeight: game.recommendationWeight ?? 1, bgtiWeights: normalizeBgtiWeights(game.bgtiWeights), status: game.status ?? "owned" });
     setVideoCandidates([]);
@@ -671,26 +682,37 @@ export function BoardShelfApp() {
   }
 
   async function searchBgg() {
+    bggRequestRef.current?.abort();
+    const controller = new AbortController();
+    bggRequestRef.current = controller;
     setLoadingBgg(true);
     setBggCandidates([]);
     try {
-      const response = await fetch(`/api/bgg?${new URLSearchParams({ query: bggQuery.trim() })}`);
+      const response = await fetch(`/api/bgg?${new URLSearchParams({ query: bggQuery.trim() })}`, { signal: controller.signal });
       const result = await response.json() as { candidates?: Array<{ id: string; title: string; year?: string; type?: string }>; message?: string };
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(result.message);
       setBggCandidates(result.candidates ?? []);
       if (!result.candidates?.length) messageApi.info("BGG 검색 결과가 없습니다. 영문 이름을 확인해 주세요.");
     } catch (error) {
+      if (controller.signal.aborted) return;
       messageApi.error(error instanceof Error ? error.message : "BGG 검색에 실패했습니다.");
-    } finally { setLoadingBgg(false); }
+    } finally {
+      if (!controller.signal.aborted) setLoadingBgg(false);
+    }
   }
 
   async function applyBggMetadata(id: string) {
     if (!selected) return;
     const selectedId = selected.id;
+    bggRequestRef.current?.abort();
+    const controller = new AbortController();
+    bggRequestRef.current = controller;
     setLoadingBgg(true);
     try {
-      const response = await fetch(`/api/bgg?${new URLSearchParams({ id })}`);
+      const response = await fetch(`/api/bgg?${new URLSearchParams({ id })}`, { signal: controller.signal });
       const result = await response.json() as { metadata?: Partial<BoardGameMetadata>; message?: string };
+      if (controller.signal.aborted) return;
       if (!response.ok || !result.metadata) throw new Error(result.message ?? "BGG 정보를 가져오지 못했습니다.");
       const metadata = Object.fromEntries(Object.entries(result.metadata).filter(([, value]) => value !== undefined));
       form.setFieldsValue(metadata);
@@ -698,8 +720,11 @@ export function BoardShelfApp() {
       setBggCandidates([]);
       messageApi.success("BGG 정보를 불러왔습니다. 확인 후 수정 저장을 눌러 주세요.");
     } catch (error) {
+      if (controller.signal.aborted) return;
       messageApi.error(error instanceof Error ? error.message : "BGG 정보를 가져오지 못했습니다.");
-    } finally { setLoadingBgg(false); }
+    } finally {
+      if (!controller.signal.aborted) setLoadingBgg(false);
+    }
   }
 
   async function refreshGameMetadata(fields: Array<"description" | "image">) {
@@ -1324,7 +1349,7 @@ export function BoardShelfApp() {
                     <Divider />
                     {selected ? <Form form={form} layout="vertical" onFinish={saveGame} requiredMark={false}>
                       <div className="selected-game"><Cover game={selected} /><div><Typography.Title level={4}>{selected.title}</Typography.Title><Typography.Text type="secondary">{selected.englishTitle} {selected.year ? `(${selected.year})` : ""}</Typography.Text><br /><Typography.Link href={selected.sourceUrl} target="_blank">Boardlife 원본 보기</Typography.Link></div></div>
-                      {isEditingSelected && <div className="metadata-refresh-actions"><Typography.Text strong>BGG 메타데이터 가져오기</Typography.Text><Input.Search value={bggQuery} onChange={(event) => setBggQuery(event.target.value)} onSearch={() => void searchBgg()} enterButton="BGG 검색" loading={loadingBgg} placeholder="영문 게임명" /><Typography.Text type="secondary">게임을 선택하면 인원, 시간, 연령, 난이도, 이미지와 출시 연도를 양식에 반영합니다. 수정 저장을 눌러야 저장됩니다.</Typography.Text>{bggCandidates.length > 0 && <List size="small" dataSource={bggCandidates} renderItem={(candidate) => <List.Item actions={[<Button key="select" size="small" loading={loadingBgg} onClick={() => void applyBggMetadata(candidate.id)}>선택</Button>]}>{candidate.title} · {candidate.year || "연도 미상"}{candidate.type === "boardgameexpansion" ? " · 확장" : ""}</List.Item>} />}</div>}
+                      {!loadingDetail && <div className="metadata-refresh-actions"><Typography.Text strong>BGG 메타데이터 가져오기</Typography.Text><Input.Search value={bggQuery} onChange={(event) => setBggQuery(event.target.value)} onSearch={() => void searchBgg()} enterButton="BGG 검색" loading={loadingBgg} placeholder="영문 게임명" /><Typography.Text type="secondary">게임을 선택하면 인원, 시간, 연령, 난이도, 이미지와 출시 연도를 양식에 채웁니다. 확인 후 저장하세요.</Typography.Text>{bggCandidates.length > 0 && <List size="small" dataSource={bggCandidates} renderItem={(candidate) => <List.Item actions={[<Button key="select" size="small" loading={loadingBgg} onClick={() => void applyBggMetadata(candidate.id)}>선택</Button>]}>{candidate.title} · {candidate.year || "연도 미상"}{candidate.type === "boardgameexpansion" ? " · 확장" : ""}</List.Item>} />}</div>}
                       <Form.Item name="title" label="게임명" rules={[{ required: true, whitespace: true, message: "게임명을 입력하세요." }]}>
                         <Input />
                       </Form.Item>

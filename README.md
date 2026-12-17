@@ -22,6 +22,16 @@ npm run dev
 
 YouTube 관련 영상 자동 검색을 사용하려면 Google Cloud에서 **YouTube Data API v3**를 활성화하고 `YOUTUBE_API_KEY`를 추가하세요. Vercel에서는 프로젝트 **Settings → Environment Variables**에 Production과 Preview 환경 모두 추가합니다.
 
+## BoardGameGeek 연동
+
+1. [BGG 애플리케이션 페이지](https://boardgamegeek.com/applications)에 로그인하고 앱 등록을 신청합니다. 광고나 유료 기능이 없는 개인 사이트라면 Non-commercial을 선택합니다.
+2. 승인 후 앱의 **Tokens** 메뉴에서 토큰을 생성합니다. [BGG API 안내](https://boardgamegeek.com/using_the_xml_api)
+3. Vercel 프로젝트의 **Settings → Environment Variables**에서 `BGG_API_TOKEN`을 **Secret** 타입으로 등록합니다. 값에는 발급받은 토큰만 입력하고 **Production**을 선택합니다. 미리보기에서도 사용하려면 **Preview**에도 추가합니다.
+4. 새 배포부터 설정이 적용됩니다. GitHub Actions Secret은 GitHub 워크플로에 전달되며 이 프로젝트의 Vercel 서버 환경 변수는 Vercel에서 설정합니다.
+5. 관리자 로그인 후 게임을 추가하거나 수정할 때 **BGG 검색**에서 후보를 선택하고, 가져온 정보를 확인한 뒤 저장합니다.
+
+로컬에서 확인하려면 Git이 무시하는 `.env.local`에 `BGG_API_TOKEN`을 넣고 개발 서버를 다시 시작합니다.
+
 ## Vercel + Neon 배포
 
 1. Vercel에서 이 GitHub 저장소를 Import합니다.
