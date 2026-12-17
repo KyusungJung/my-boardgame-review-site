@@ -840,7 +840,7 @@ export function BoardShelfApp() {
     const wasEditing = isEditingSelected;
     const editReturnTarget = wasEditing ? editReturnTargetRef.current : null;
     const playCount = Number(values.plays);
-    const game: CollectionGame = { ...selected, ...values, plays: Number.isFinite(playCount) ? Math.max(0, playCount) : 0, id: selected.id, title: values.title || selected.title, sourceUrl: selected.sourceUrl, sourceFetchedAt: selected.sourceFetchedAt, createdAt: new Date().toISOString() };
+    const game: CollectionGame = { ...selected, ...values, plays: Number.isFinite(playCount) ? Math.max(0, playCount) : 0, id: selected.id, title: values.title.trim(), sourceUrl: selected.sourceUrl, sourceFetchedAt: selected.sourceFetchedAt, createdAt: new Date().toISOString() };
     setSaving(true);
     try {
       const response = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(game) });
@@ -850,6 +850,10 @@ export function BoardShelfApp() {
       descriptionCacheRef.current.set(persistedGame.id, hasUsableGameDescription(persistedGame.description) ? persistedGame.description ?? null : null);
       setCollection((current) => [persistedGame, ...current.filter((item) => item.id !== persistedGame.id)]);
       setViewingGame((current) => current?.id === persistedGame.id ? persistedGame : current);
+      const snapshot = readDashboardSnapshot();
+      if (snapshot) {
+        saveDashboardSnapshot({ ...snapshot, games: [persistedGame, ...snapshot.games.filter((item) => item.id !== persistedGame.id)] });
+      }
       messageApi.success(wasEditing ? `${persistedGame.title} 수정이 완료되었습니다.` : `${persistedGame.title}을(를) 저장했습니다.`);
       resetRegistrationState();
       editReturnTargetRef.current = null;
@@ -1283,6 +1287,9 @@ export function BoardShelfApp() {
                     <Divider />
                     {selected ? <Form form={form} layout="vertical" onFinish={saveGame} requiredMark={false}>
                       <div className="selected-game"><Cover game={selected} /><div><Typography.Title level={4}>{selected.title}</Typography.Title><Typography.Text type="secondary">{selected.englishTitle} {selected.year ? `(${selected.year})` : ""}</Typography.Text><br /><Typography.Link href={selected.sourceUrl} target="_blank">Boardlife 원본 보기</Typography.Link></div></div>
+                      <Form.Item name="title" label="게임명" rules={[{ required: true, whitespace: true, message: "게임명을 입력하세요." }]}>
+                        <Input />
+                      </Form.Item>
                       <Row gutter={10}><Col span={12}><Form.Item name="minPlayers" label="최소 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="maxPlayers" label="최대 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="bestPlayers" label="베스트 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="minAge" label="권장 연령"><InputNumber min={0} max={99} className="full-width" /></Form.Item></Col></Row>
                       <Row gutter={10}><Col span={12}><Form.Item name="playTime" label="플레이 시간"><Input placeholder="예: 30-45분" /></Form.Item></Col><Col span={12}><Form.Item name="complexity" label="난이도"><InputNumber min={0} max={5} step={0.1} className="full-width" /></Form.Item></Col></Row>
                       <Form.Item name="tags" label="태그"><Select mode="tags" placeholder="태그를 입력하세요" options={collectionTags.map((tag) => ({ value: tag }))} /></Form.Item>
