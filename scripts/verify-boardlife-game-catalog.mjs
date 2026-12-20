@@ -3,8 +3,27 @@ import path from "node:path";
 import process from "node:process";
 
 const catalogPath = path.join(process.cwd(), "src/data/boardlife-game-catalog.json");
-const catalog = JSON.parse(await readFile(catalogPath, "utf8")).games;
-const queries = process.argv.slice(2).length ? process.argv.slice(2) : ["언락", "스플렌더", "카탄", "아크 노바"];
+const payload = JSON.parse(await readFile(catalogPath, "utf8"));
+const catalog = payload.games;
+const argumentsList = process.argv.slice(2);
+const offline = argumentsList.includes("--offline");
+const queries = argumentsList.length ? argumentsList : ["언락", "스플렌더", "카탄", "아크 노바"];
+
+if (!Array.isArray(catalog) || catalog.length < 20_000 || !Number.isFinite(Date.parse(payload.generatedAt))) {
+  throw new Error("Catalog is empty, incomplete, or missing a valid generation date.");
+}
+const ids = new Set();
+for (const game of catalog) {
+  if (!/^\d+$/.test(game.id) || typeof game.title !== "string" || !game.title.trim() || typeof game.englishTitle !== "string" || ids.has(game.id)) {
+    throw new Error(`Invalid or duplicated catalog entry: ${game.id}`);
+  }
+  if (game.year !== undefined && !Number.isInteger(game.year)) {
+    throw new Error(`Invalid publication year for game ${game.id}.`);
+  }
+  ids.add(game.id);
+}
+console.log(`VALIDATED ${catalog.length} unique games (generated ${payload.generatedAt}).`);
+if (offline) process.exit(0);
 
 function normalize(value) {
   return value.normalize("NFKC").toLocaleLowerCase("ko").replace(/[^\p{L}\p{N}]+/gu, "");

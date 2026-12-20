@@ -1,0 +1,49 @@
+name: Boardlife catalog sync
+
+on:
+  schedule:
+    - cron: "17 18 * * 6" # Sunday 03:17 KST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: boardlife-catalog-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Collect Boardlife catalog
+        run: npm run catalog:sync-all
+
+      - name: Validate the catalog
+        run: npm run catalog:verify-all -- --offline
+
+      - name: Commit verified catalog changes
+        run: |
+          git add src/data/boardlife-game-catalog.json
+          if git diff --cached --quiet; then
+            echo "Catalog data is unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: refresh Boardlife game catalog"
+          git push origin HEAD:main
