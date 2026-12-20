@@ -76,7 +76,7 @@ export default async function SharedGamePage({ params }: { params: Promise<{ gam
             <div className="shared-playlist-tags">{game.tags.slice(0, 8).map((entry) => <span key={entry.tagId}>{entry.tag.name}</span>)}</div>
             <div className="shared-game-actions">
               <Link href={`/?game=${game.boardlifeId}`}>앱에서 상세 보기</Link>
-              <a href={game.sourceUrl} target="_blank" rel="noreferrer">Boardlife 원본</a>
+              <a href={game.sourceUrl} target="_blank" rel="noreferrer">{game.boardlifeId.startsWith("bgg-") ? "BGG 원본" : "Boardlife 원본"}</a>
             </div>
           </div>
           <aside className="shared-playlist-game-aside">

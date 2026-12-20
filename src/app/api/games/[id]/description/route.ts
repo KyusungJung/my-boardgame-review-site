@@ -18,7 +18,7 @@ function descriptionFromStoredMetadata(game: { title: string; englishTitle: stri
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!/^\d+$/.test(id)) return NextResponse.json({ message: "올바른 게임 ID가 아닙니다." }, { status: 400 });
+  if (!/^(?:bgg-)?\d+$/.test(id)) return NextResponse.json({ message: "올바른 게임 ID가 아닙니다." }, { status: 400 });
 
   try {
     const game = await prisma.game.findUnique({ where: { boardlifeId: id }, select: { title: true, englishTitle: true, year: true, image: true, minPlayers: true, maxPlayers: true, minAge: true, playTime: true, complexity: true, description: true } });
@@ -26,6 +26,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (hasUsableGameDescription(game.description)) return NextResponse.json({ description: game.description, source: "database" });
 
     let description = descriptionFromStoredMetadata(game);
+    if (id.startsWith("bgg-")) return NextResponse.json({ description, source: "metadata" });
     let source: "boardlife" | "boardgamegeek" | "metadata" = "metadata";
     try {
       const metadata = await getBoardlifeGame(id, true, { title: game.title, englishTitle: game.englishTitle, year: game.year ?? undefined, image: game.image ?? undefined, thumbnail: game.image ?? undefined });

@@ -17,6 +17,14 @@ export type GameMetadataSeed = Partial<Pick<BoardlifeSearchResult, "title" | "en
 // Verified against Boardlife's autocomplete response and the corresponding BGG pages.
 const VERIFIED_GAME_CATALOG: GameCatalogEntry[] = [
   {
+    id: "22693",
+    title: "카탄 카드게임: 길 위에서",
+    englishTitle: "Catan: On the Road",
+    year: 2026,
+    bggId: "464675",
+    bggSlug: "catan-on-the-road",
+  },
+  {
     // Detail fields verified at https://boardlife.co.kr/game/5572 on 2026-09-16.
     id: "5572",
     title: "팬데믹 레거시: 시즌 1",
@@ -142,19 +150,13 @@ function catalogSearchResults(word: string) {
 }
 
 export async function searchGameCatalog(word: string): Promise<BoardlifeSearchResult[]> {
-  const snapshotResults = getBoardlifeSearchSnapshot(word);
-  if (snapshotResults) return snapshotResults;
-
-  const verifiedResults = catalogSearchResults(word);
-  if (verifiedResults.length) {
-    return verifiedResults.map(({ bggId: _bggId, bggSlug: _bggSlug, metadata: _metadata, ...result }) => result);
-  }
-
-  const catalogResults = searchBoardlifeGameCatalog(word);
-  if (catalogResults.length) return catalogResults;
+  const correctedWord = word.replace(/\braod\b/gi, "road");
+  const verifiedResults = catalogSearchResults(correctedWord).map(({ bggSlug: _bggSlug, metadata: _metadata, ...result }) => result);
+  const localResults = [...verifiedResults, ...(getBoardlifeSearchSnapshot(correctedWord) ?? []), ...searchBoardlifeGameCatalog(correctedWord)];
+  if (localResults.length) return localResults.filter((result, index) => localResults.findIndex((candidate) => candidate.id === result.id) === index);
 
   try {
-    return await searchBoardlife(word);
+    return await searchBoardlife(correctedWord);
   } catch (error) {
     console.warn("Boardlife live search unavailable; returning no unverified results.", error);
     return [];
@@ -210,6 +212,7 @@ export async function getGameCatalogMetadata(id: string, forceRefresh = false, s
     id: entry.id,
     title: entry.title,
     englishTitle: entry.englishTitle,
+    bggId: entry.bggId,
     year: entry.year ?? metadata?.year,
     thumbnail: entry.thumbnail,
     image: entry.image,

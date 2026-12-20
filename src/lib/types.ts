@@ -2,6 +2,7 @@ export type BoardlifeSearchResult = {
   id: string;
   title: string;
   englishTitle: string;
+  bggId?: string;
   year?: number;
   thumbnail?: string;
   image?: string;
