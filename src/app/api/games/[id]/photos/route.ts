@@ -13,7 +13,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!url || !pathname || !pathname.startsWith(`game-photos/${id}/`)) return NextResponse.json({ message: "올바른 사진 정보가 아닙니다." }, { status: 400 });
   const now = new Date();
   const [photo, updatedGame] = await prisma.$transaction([
-    prisma.gamePhoto.create({ data: { gameId: game.id, url, pathname, caption: caption?.trim() || null } }),
+    prisma.gamePhoto.upsert({ where: { pathname }, create: { gameId: game.id, url, pathname, caption: caption?.trim() || null }, update: { caption: caption?.trim() || null } }),
     prisma.game.update({ where: { id: game.id }, data: { updatedAt: now }, select: { updatedAt: true } }),
   ]);
   return NextResponse.json({ id: photo.id, url: photo.url, caption: photo.caption ?? undefined, createdAt: photo.createdAt.toISOString(), updatedAt: updatedGame.updatedAt.toISOString() });

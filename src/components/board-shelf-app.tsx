@@ -63,7 +63,14 @@ import { BgtiGuide } from "@/components/bgti-guide";
 import { bgtiAxes, bgtiSummary, estimateBgtiWeights, normalizeBgtiWeights } from "@/lib/bgti";
 import { hasDisplayableGameDescription, hasUsableGameDescription } from "@/lib/game-description";
 import { buildTagRecommendationGroups } from "@/lib/tag-recommendations";
-import type { BoardGameMetadata, BoardlifeSearchResult, CollectionGame, GamePlaylist, GameVideo, MeetingRecommendation, MeetingRecommendationResponse } from "@/lib/types";
+import type { BoardGameMetadata, BoardlifeSearchResult, CollectionGame, GamePlaylist, GameVideo, MeetingRecommendation, MeetingRecommendationResponse, PlayPhoto } from "@/lib/types";
+
+type PendingPlayPhoto = {
+  file: File;
+  previewUrl: string;
+  caption: string;
+  blob?: { url: string; pathname: string };
+};
 
 const { Header, Content } = Layout;
 const pageMetadata = {
@@ -285,6 +292,8 @@ export function BoardShelfApp() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [photoCaption, setPhotoCaption] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [pendingPlayPhotos, setPendingPlayPhotos] = useState<PendingPlayPhoto[]>([]);
+  const photoPreviewUrls = useRef(new Set<string>());
   const photoUploadQueue = useRef(Promise.resolve());
   const [videoCandidates, setVideoCandidates] = useState<GameVideo[]>([]);
   const [videoSearchPage, setVideoSearchPage] = useState(1);
@@ -546,7 +555,19 @@ export function BoardShelfApp() {
     window.scrollTo({ top: 0, behavior: options.instantScroll ? "auto" : "smooth" });
   }
 
+  useEffect(() => () => {
+    photoPreviewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    photoPreviewUrls.current.clear();
+  }, []);
+
+  function clearPendingPlayPhotos() {
+    photoPreviewUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    photoPreviewUrls.current.clear();
+    setPendingPlayPhotos([]);
+  }
+
   function resetRegistrationState() {
+    clearPendingPlayPhotos();
     bggRequestRef.current?.abort();
     setLoadingBgg(false);
     setBggCandidates([]);
@@ -565,6 +586,7 @@ export function BoardShelfApp() {
   }
 
   function openRegistrationForNewGame() {
+    if (saving) return;
     editReturnTargetRef.current = null;
     resetRegistrationState();
     changePage("registration");
@@ -585,6 +607,7 @@ export function BoardShelfApp() {
   }
 
   function chooseCandidate(candidate: BoardlifeSearchResult) {
+    if (saving) return;
     bggRequestRef.current?.abort();
     setLoadingBgg(false);
     setBggCandidates([]);
@@ -592,6 +615,7 @@ export function BoardShelfApp() {
       messageApi.info("이미 등록되어 있습니다.");
       return;
     }
+    clearPendingPlayPhotos();
     skipNextSearchQueryRef.current = candidate.title;
     setQuery(candidate.title);
     setCandidates([]);
@@ -633,6 +657,8 @@ export function BoardShelfApp() {
   }
 
   function editGame(game: CollectionGame) {
+    if (saving) return;
+    clearPendingPlayPhotos();
     bggRequestRef.current?.abort();
     setLoadingBgg(false);
     setBggCandidates([]);
@@ -798,21 +824,32 @@ export function BoardShelfApp() {
     }
   }
 
-  async function uploadPlayPhoto(file?: File) {
-    if (!file || !selected || !isEditingSelected) return;
-    const gameId = selected.id;
+  function isSupportedPhoto(file: File) {
+    return ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) && file.size <= 10 * 1024 * 1024;
+  }
+
+  async function uploadPhotoBlob(gameId: string, file: File) {
+    const pathname = `game-photos/${gameId}/${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name}`;
+    return upload(pathname, file, { access: "public", handleUploadUrl: "/api/blob/upload" });
+  }
+
+  async function attachPlayPhoto(gameId: string, blob: { url: string; pathname: string }, caption: string) {
+    const response = await fetch(`/api/games/${gameId}/photos`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: blob.url, pathname: blob.pathname, caption }),
+    });
+    const { updatedAt, message, ...photo } = await response.json() as PlayPhoto & { updatedAt?: string; message?: string };
+    if (!response.ok) throw new Error(message ?? "사진을 업로드하지 못했습니다.");
+    return { photo, updatedAt: updatedAt ?? new Date().toISOString() };
+  }
+
+  async function uploadPlayPhoto(gameId: string, file: File, caption: string) {
     setUploadingPhoto(true);
     try {
-      if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) throw new Error("10MB 이하의 JPG, PNG, WebP, GIF 파일만 업로드할 수 있습니다.");
-      const pathname = `game-photos/${gameId}/${Date.now()}-${Math.random().toString(36).slice(2)}-${file.name}`;
-      const blob = await upload(pathname, file, { access: "public", handleUploadUrl: "/api/blob/upload" });
-      const response = await fetch(`/api/games/${gameId}/photos`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: blob.url, pathname: blob.pathname, caption: photoCaption }) });
-      const photo = await response.json() as { id: string; url: string; caption?: string; createdAt: string; updatedAt?: string; message?: string };
-      if (!response.ok) throw new Error(photo.message ?? "사진을 업로드하지 못했습니다.");
-      const { updatedAt: photoUpdatedAt, message: _message, ...playPhoto } = photo;
-      const nextUpdatedAt = photoUpdatedAt ?? new Date().toISOString();
-      setSelected((current) => current?.id === gameId ? { ...(current as CollectionGame), photos: [playPhoto, ...((current as CollectionGame).photos ?? [])], updatedAt: nextUpdatedAt } : current);
-      setCollection((current) => current.map((game) => game.id === gameId ? { ...game, photos: [playPhoto, ...game.photos], updatedAt: nextUpdatedAt } : game));
+      const blob = await uploadPhotoBlob(gameId, file);
+      const { photo, updatedAt } = await attachPlayPhoto(gameId, blob, caption);
+      setSelected((current) => current?.id === gameId ? { ...(current as CollectionGame), photos: [photo, ...((current as CollectionGame).photos ?? [])], updatedAt } : current);
+      setCollection((current) => current.map((game) => game.id === gameId ? { ...game, photos: [photo, ...game.photos], updatedAt } : game));
       setPhotoCaption("");
       messageApi.success("플레이 사진을 추가했습니다.");
     } catch (error) {
@@ -823,9 +860,28 @@ export function BoardShelfApp() {
   }
 
   function queuePlayPhotoUpload(file: File) {
+    if (!selected || saving) return;
+    if (!isSupportedPhoto(file)) {
+      messageApi.error("10MB 이하의 JPG, PNG, WebP, GIF 파일만 업로드할 수 있습니다.");
+      return;
+    }
+    if (!isEditingSelected) {
+      const previewUrl = URL.createObjectURL(file);
+      photoPreviewUrls.current.add(previewUrl);
+      setPendingPlayPhotos((current) => [...current, { file, previewUrl, caption: photoCaption }]);
+      return;
+    }
+    const gameId = selected.id;
+    const caption = photoCaption;
     photoUploadQueue.current = photoUploadQueue.current
       .catch(() => undefined)
-      .then(() => uploadPlayPhoto(file));
+      .then(() => uploadPlayPhoto(gameId, file, caption));
+  }
+
+  function removePendingPlayPhoto(previewUrl: string) {
+    URL.revokeObjectURL(previewUrl);
+    photoPreviewUrls.current.delete(previewUrl);
+    setPendingPlayPhotos((current) => current.filter((photo) => photo.previewUrl !== previewUrl));
   }
 
   async function deletePlayPhoto(photoId: string) {
@@ -925,13 +981,32 @@ export function BoardShelfApp() {
       const response = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(game) });
       const savedGame = await response.json() as CollectionGame | { message: string };
       if (!response.ok) throw new Error("message" in savedGame ? savedGame.message : "저장에 실패했습니다.");
-      const persistedGame = savedGame as CollectionGame;
+      let persistedGame = savedGame as CollectionGame;
+      const failedPhotos: PendingPlayPhoto[] = [];
+      for (const pending of pendingPlayPhotos) {
+        let blob = pending.blob;
+        try {
+          blob = blob ?? await uploadPhotoBlob(persistedGame.id, pending.file);
+          const { photo, updatedAt } = await attachPlayPhoto(persistedGame.id, blob, pending.caption);
+          persistedGame = { ...persistedGame, photos: [photo, ...persistedGame.photos.filter((entry) => entry.id !== photo.id)], updatedAt };
+          URL.revokeObjectURL(pending.previewUrl);
+          photoPreviewUrls.current.delete(pending.previewUrl);
+        } catch {
+          failedPhotos.push({ ...pending, blob });
+        }
+      }
+      setPendingPlayPhotos(failedPhotos);
       descriptionCacheRef.current.set(persistedGame.id, hasUsableGameDescription(persistedGame.description) ? persistedGame.description ?? null : null);
       setCollection((current) => [persistedGame, ...current.filter((item) => item.id !== persistedGame.id)]);
       setViewingGame((current) => current?.id === persistedGame.id ? persistedGame : current);
       const snapshot = readDashboardSnapshot();
       if (snapshot) {
         saveDashboardSnapshot({ ...snapshot, games: [persistedGame, ...snapshot.games.filter((item) => item.id !== persistedGame.id)] });
+      }
+      if (failedPhotos.length) {
+        setSelected(persistedGame);
+        messageApi.warning(`게임은 저장했지만 사진 ${failedPhotos.length}장을 연결하지 못했습니다. 수정 저장을 눌러 다시 시도하세요.`);
+        return;
       }
       messageApi.success(wasEditing ? `${persistedGame.title} 수정이 완료되었습니다.` : `${persistedGame.title}을(를) 저장했습니다.`);
       resetRegistrationState();
@@ -1311,7 +1386,7 @@ export function BoardShelfApp() {
       <App>{messageContext}
         <Layout className="app-shell home-shell">
           <Layout>
-            <Header className="home-header"><div className="home-header-start"><Button className="mobile-nav-trigger" type="text" icon={<MenuOutlined />} aria-label="메뉴 열기" onClick={() => setMobileNavOpen(true)} /><button className="home-brand" type="button" onClick={() => changePage("dashboard")}>Board <span>Shelf</span></button></div><nav className="home-navigation" aria-label="주요 메뉴">{navigationItems.map((item) => <Button key={item.key} type="text" className={activeMenu === item.key ? "active" : undefined} onClick={() => changePage(item.key)}>{item.label}</Button>)}</nav><div className="home-header-actions"><div className="home-owner-summary" aria-label={`${ownerNickname}의 보유 게임 ${ownedGameCount}개`}><Typography.Text>{ownerNickname}</Typography.Text><strong>{ownedGameCount}개 보유</strong></div><Button type="text" icon={<SearchOutlined />} aria-label="게임 검색" onClick={() => changePage("collection")} /><Button type="text" icon={<ShareAltOutlined />} onClick={() => void shareCollection()}>공유</Button>{isAdmin ? <Button type="primary" icon={<PlusOutlined />} onClick={openRegistrationForNewGame}>게임 추가</Button> : null}<Dropdown trigger={["hover", "click"]} menu={{ items: profileMenuItems, onClick: ({ key }) => { if (key === "logout") void logout(); else if (key === "login") openAdminLogin(); } }}><button className={`profile-trigger ${isAdmin ? "active" : "inactive"}`} type="button" aria-label={isAdmin ? "관리자 프로필 메뉴" : "관리자 로그인 메뉴"} onClick={(event) => event.preventDefault()}><Avatar icon={isAdmin ? undefined : <UserOutlined />}>{isAdmin ? "KJ" : null}</Avatar></button></Dropdown></div></Header>
+            <Header className="home-header"><div className="home-header-start"><Button className="mobile-nav-trigger" type="text" icon={<MenuOutlined />} aria-label="메뉴 열기" onClick={() => setMobileNavOpen(true)} /><button className="home-brand" type="button" onClick={() => changePage("dashboard")}>Board <span>Shelf</span></button></div><nav className="home-navigation" aria-label="주요 메뉴">{navigationItems.map((item) => <Button key={item.key} type="text" className={activeMenu === item.key ? "active" : undefined} onClick={() => changePage(item.key)}>{item.label}</Button>)}</nav><div className="home-header-actions"><div className="home-owner-summary" aria-label={`${ownerNickname}의 보유 게임 ${ownedGameCount}개`}><Typography.Text>{ownerNickname}</Typography.Text><strong>{ownedGameCount}개 보유</strong></div><Button type="text" icon={<SearchOutlined />} aria-label="게임 검색" onClick={() => changePage("collection")} /><Button type="text" icon={<ShareAltOutlined />} onClick={() => void shareCollection()}>공유</Button>{isAdmin ? <Button className="header-add-game" type="primary" icon={<PlusOutlined />} aria-label="게임 추가" onClick={openRegistrationForNewGame}><span className="header-add-game-label">게임 추가</span></Button> : null}<Dropdown trigger={["hover", "click"]} menu={{ items: profileMenuItems, onClick: ({ key }) => { if (key === "logout") void logout(); else if (key === "login") openAdminLogin(); } }}><button className={`profile-trigger ${isAdmin ? "active" : "inactive"}`} type="button" aria-label={isAdmin ? "관리자 프로필 메뉴" : "관리자 로그인 메뉴"} onClick={(event) => event.preventDefault()}><Avatar icon={isAdmin ? undefined : <UserOutlined />}>{isAdmin ? "KJ" : null}</Avatar></button></Dropdown></div></Header>
             {!isHome && <section className="app-page-title"><div className="page-title-row"><div><Typography.Title level={2}>{currentPage.title}</Typography.Title><Typography.Text type="secondary">{currentPage.description}</Typography.Text></div></div></section>}
             <Content id="dashboard" className={`home-content${isHome ? "" : " app-content"}`}>
               <Row gutter={[20, 20]}>
@@ -1380,8 +1455,37 @@ export function BoardShelfApp() {
                       <section className="personal-review-form"><div className="personal-review-form-heading"><Typography.Text strong>개인 기록</Typography.Text><Typography.Text type="secondary">공개 메타데이터와 별도로 내 평가를 남겨보세요.</Typography.Text></div><Form.Item name="personalRating" label="나의 평점"><Rate allowHalf /></Form.Item><Form.Item name="recommendationWeight" label="추천 가중치"><InputNumber min={0.25} max={3} step={0.25} precision={2} className="full-width" /></Form.Item><div className="bgti-weight-editor"><div className="bgti-weight-heading"><div><Typography.Text strong>BGTI 가중치</Typography.Text><Typography.Text type="secondary">{bgtiSummary(selectedBgtiWeights as CollectionGame["bgtiWeights"])}</Typography.Text></div><Button size="small" onClick={applyAutoBgtiWeights}>태그/난이도로 자동 계산</Button></div><div className="bgti-weight-grid">{bgtiAxes.map((axis) => <Form.Item key={axis.key} name={["bgtiWeights", axis.key]} label={`${axis.code} ${axis.label}`} extra={axis.description}><Slider min={1} max={5} step={0.1} marks={{ 1: "1", 3: "3", 5: "5" }} /></Form.Item>)}</div></div><Form.Item name="review" label="한줄 리뷰"><Input.TextArea rows={2} placeholder="내가 느낀 재미와 추천 이유를 남겨보세요." /></Form.Item><Form.Item label="플레이 횟수"><div className="play-count-control"><Button htmlType="button" onClick={() => adjustPlayCount(-1)} aria-label="플레이 횟수 줄이기">-</Button><Form.Item name="plays" noStyle><Input type="number" min={0} inputMode="numeric" /></Form.Item><Button htmlType="button" onClick={() => adjustPlayCount(1)} aria-label="플레이 횟수 늘리기">+</Button></div></Form.Item></section>
                       <Form.Item name="videos" hidden getValueProps={() => ({})}><span /></Form.Item>
                       <div className="video-section"><div className="video-section-heading"><div><Typography.Text strong><YoutubeOutlined /> 관련 YouTube 영상</Typography.Text><Typography.Text type="secondary">한 페이지에 최대 12개 영상을 보여 줍니다.</Typography.Text></div></div>{videoSearchError && <Alert type="info" showIcon message={videoSearchError} />}{videoCandidates.length > 0 && <><div className="video-candidate-grid">{videoCandidates.map((video) => { const isSelected = selectedVideos.some((item) => item.youtubeId === video.youtubeId); return <button className={`video-candidate ${isSelected ? "selected" : ""}`} key={video.youtubeId} type="button" onClick={() => toggleVideo(video)}><img src={video.thumbnail} alt="" /><span><strong>{video.title}</strong><small>{video.channelName}</small></span><Tag color={isSelected ? "blue" : "default"}>{isSelected ? "연결됨" : "선택"}</Tag></button>; })}</div>{videoSearchPageTokens.length > 1 && <div className="video-pagination"><Typography.Text type="secondary">검색 결과 {videoSearchPage}페이지</Typography.Text><Pagination size="small" current={videoSearchPage} total={videoSearchPageTokens.length} pageSize={1} showSizeChanger={false} onChange={(page) => selected && void searchRelatedVideos(selected, false, videoSearchPageTokens[page - 1], page)} /></div>}</>}{!searchingVideos && !videoSearchError && videoCandidates.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="검색된 YouTube 영상이 없습니다. 다른 영상 링크를 직접 추가할 수 있습니다." />}<Space.Compact className="manual-video-input"><Input value={manualVideoUrl} onChange={(event) => setManualVideoUrl(event.target.value)} placeholder="YouTube 영상 링크를 직접 추가" onPressEnter={() => void addManualVideo()} /><Button loading={addingManualVideo} onClick={() => void addManualVideo()}>링크 추가</Button></Space.Compact>{selectedVideos.length > 0 && <div className="selected-video-list">{selectedVideos.map((video) => <Tag closable key={video.youtubeId} onClose={() => toggleVideo(video)}>{video.title}</Tag>)}</div>}</div>
-                      {isEditingSelected && <div className="play-photo-section"><Typography.Text strong>플레이 사진</Typography.Text><Input value={photoCaption} onChange={(event) => setPhotoCaption(event.target.value)} placeholder="사진에 남길 한마디 (선택)" /><Upload.Dragger accept="image/*" multiple={true} showUploadList={false} disabled={uploadingPhoto} beforeUpload={(file) => { queuePlayPhotoUpload(file); return false; }}><p className="ant-upload-drag-icon"><InboxOutlined /></p><p className="ant-upload-text">사진을 여러 장 추가하세요</p><p className="ant-upload-hint">사진 아이콘을 누르거나 이 영역을 탭해 여러 장을 선택할 수 있습니다. 각 파일은 최대 10MB까지 지원합니다.</p></Upload.Dragger><div className="play-photo-grid">{(selected as CollectionGame).photos.map((photo) => <figure key={photo.id}><img src={photo.url} alt={photo.caption || `${selected.title} 플레이 사진`} /><figcaption>{photo.caption || "플레이 기록"}</figcaption><Button size="small" danger onClick={() => void deletePlayPhoto(photo.id)}>삭제</Button></figure>)}</div></div>}
-                      <Space className="form-actions"><Button onClick={resetRegistrationState}>취소</Button><Button type="primary" htmlType="submit" loading={loadingDetail || saving}>{isEditingSelected ? "수정 저장" : "컬렉션에 저장"}</Button></Space>
+                      <div className="play-photo-section">
+                        <Typography.Text strong>플레이 사진</Typography.Text>
+                        <Input value={photoCaption} onChange={(event) => setPhotoCaption(event.target.value)} disabled={saving} placeholder="사진에 남길 한마디 (선택)" />
+                        <Upload.Dragger accept="image/jpeg,image/png,image/webp,image/gif" multiple showUploadList={false} disabled={uploadingPhoto || saving} beforeUpload={(file) => { queuePlayPhotoUpload(file); return false; }}>
+                          <p className="ant-upload-drag-icon"><InboxOutlined /></p>
+                          <p className="ant-upload-text">플레이 사진 추가</p>
+                          <p className="ant-upload-hint">여러 장 선택할 수 있습니다. 각 파일은 최대 10MB까지 지원합니다.</p>
+                        </Upload.Dragger>
+                        {(pendingPlayPhotos.length > 0 || (isEditingSelected && !!(selected as CollectionGame).photos?.length)) && (
+                          <Image.PreviewGroup>
+                            <div className="play-photo-grid">
+                              {pendingPlayPhotos.map((photo) => (
+                                <figure key={photo.previewUrl}>
+                                  <Image src={photo.previewUrl} alt={photo.file.name} />
+                                  <Input size="small" value={photo.caption} disabled={saving} placeholder="사진 설명" aria-label="사진 설명" onChange={(event) => setPendingPlayPhotos((current) => current.map((entry) => entry.previewUrl === photo.previewUrl ? { ...entry, caption: event.target.value } : entry))} />
+                                  <Button size="small" danger disabled={saving} onClick={() => removePendingPlayPhoto(photo.previewUrl)}>제거</Button>
+                                </figure>
+                              ))}
+                              {isEditingSelected && (selected as CollectionGame).photos.map((photo) => (
+                                <figure key={photo.id}>
+                                  <Image src={photo.url} alt={photo.caption || `${selected.title} 플레이 사진`} />
+                                  <figcaption>{photo.caption || "플레이 기록"}</figcaption>
+                                  <Button size="small" danger disabled={saving} onClick={() => void deletePlayPhoto(photo.id)}>삭제</Button>
+                                </figure>
+                              ))}
+                            </div>
+                          </Image.PreviewGroup>
+                        )}
+                        {!isEditingSelected && pendingPlayPhotos.length > 0 && <Typography.Text type="secondary">게임을 저장하면 선택한 사진 {pendingPlayPhotos.length}장도 함께 등록됩니다.</Typography.Text>}
+                      </div>
+                      <Space className="form-actions"><Button disabled={saving} onClick={resetRegistrationState}>취소</Button><Button type="primary" htmlType="submit" loading={loadingDetail || saving}>{isEditingSelected ? "수정 저장" : "컬렉션에 저장"}</Button></Space>
                     </Form> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loadingDetail ? "게임 정보를 불러오는 중…" : "검색 결과에서 게임을 선택하세요."} />}
                   </Card> : <Card id="registration" className="registration-card" title="관리자 로그인" extra={<LockOutlined />}><Typography.Paragraph type="secondary">컬렉션은 누구나 볼 수 있지만, 등록과 수정은 관리자만 할 수 있습니다.</Typography.Paragraph><Input.Password value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} onPressEnter={() => void login()} placeholder="관리자 비밀번호" /><Button type="primary" block loading={loggingIn} onClick={() => void login()} style={{ marginTop: 12 }}>관리자 로그인</Button></Card>}
                 </Col>}
