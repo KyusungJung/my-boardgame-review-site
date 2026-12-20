@@ -149,11 +149,18 @@ function catalogSearchResults(word: string) {
   return VERIFIED_GAME_CATALOG.filter((entry) => normalizedSearchText(`${entry.title} ${entry.englishTitle}`).includes(query));
 }
 
-export async function searchGameCatalog(word: string): Promise<BoardlifeSearchResult[]> {
+// This catalog is also used as a local title/link index for BGG results.
+export function searchLocalGameCatalog(word: string): BoardlifeSearchResult[] {
   const correctedWord = word.replace(/\braod\b/gi, "road");
   const verifiedResults = catalogSearchResults(correctedWord).map(({ bggSlug: _bggSlug, metadata: _metadata, ...result }) => result);
   const localResults = [...verifiedResults, ...(getBoardlifeSearchSnapshot(correctedWord) ?? []), ...searchBoardlifeGameCatalog(correctedWord)];
-  if (localResults.length) return localResults.filter((result, index) => localResults.findIndex((candidate) => candidate.id === result.id) === index);
+  return localResults.filter((result, index) => localResults.findIndex((candidate) => candidate.id === result.id) === index);
+}
+
+export async function searchGameCatalog(word: string): Promise<BoardlifeSearchResult[]> {
+  const correctedWord = word.replace(/\braod\b/gi, "road");
+  const localResults = searchLocalGameCatalog(correctedWord);
+  if (localResults.length) return localResults;
 
   try {
     return await searchBoardlife(correctedWord);

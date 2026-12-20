@@ -1,3 +1,4 @@
+import { boardlifeGameUrl, boardlifeSearchUrl, bggGameUrl } from "@/lib/game-source-links";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -76,7 +77,8 @@ export default async function SharedGamePage({ params }: { params: Promise<{ gam
             <div className="shared-playlist-tags">{game.tags.slice(0, 8).map((entry) => <span key={entry.tagId}>{entry.tag.name}</span>)}</div>
             <div className="shared-game-actions">
               <Link href={`/?game=${game.boardlifeId}`}>앱에서 상세 보기</Link>
-              <a href={game.sourceUrl} target="_blank" rel="noreferrer">{game.boardlifeId.startsWith("bgg-") ? "BGG 원본" : "Boardlife 원본"}</a>
+              {bggGameUrl(game.boardlifeId) && <a href={bggGameUrl(game.boardlifeId)} target="_blank" rel="noreferrer">BGG 원본</a>}
+              <a href={boardlifeGameUrl(game.sourceUrl) ?? boardlifeSearchUrl(game.title, game.englishTitle)} target="_blank" rel="noreferrer">{boardlifeGameUrl(game.sourceUrl) ? "Boardlife 원본" : "Boardlife 검색"}</a>
             </div>
           </div>
           <aside className="shared-playlist-game-aside">

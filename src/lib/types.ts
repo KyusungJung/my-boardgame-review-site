@@ -3,6 +3,7 @@ export type BoardlifeSearchResult = {
   title: string;
   englishTitle: string;
   bggId?: string;
+  boardlifeUrl?: string;
   year?: number;
   thumbnail?: string;
   image?: string;

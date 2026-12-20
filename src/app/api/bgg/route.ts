@@ -2,6 +2,7 @@ import { load } from "cheerio";
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin-auth";
 import { translateToKorean } from "@/lib/boardgamegeek";
+import { searchLocalGameCatalog } from "@/lib/game-catalog";
 
 export const dynamic = "force-dynamic";
 
@@ -55,7 +56,7 @@ export async function GET(request: NextRequest) {
   const token = process.env.BGG_API_TOKEN;
   if (!token) return NextResponse.json({ message: "서버에 BGG API 토큰이 설정되지 않았습니다." }, { status: 503 });
   let id = request.nextUrl.searchParams.get("id");
-  const query = request.nextUrl.searchParams.get("query")?.trim();
+  const query = request.nextUrl.searchParams.get("query")?.trim().replace(/\braod\b/gi, "road");
   if (id ? !/^\d+$/.test(id) : !query || query.length < 2 || query.length > 100) {
     return NextResponse.json({ message: "올바른 게임 ID 또는 검색어를 입력하세요." }, { status: 400 });
   }
@@ -71,20 +72,34 @@ export async function GET(request: NextRequest) {
   }
   try {
     if (!id) {
-      const $ = await getXml("search", new URLSearchParams({ query: query!, type: "boardgame,boardgameexpansion" }));
+      const aliases = searchLocalGameCatalog(query!);
+      const exactAlias = aliases.find((game) => normalizeTitle(game.title) === normalizeTitle(query!) && game.englishTitle);
+      const bggQuery = exactAlias?.englishTitle || query!;
+      const $ = await getXml("search", new URLSearchParams({ query: bggQuery, type: "boardgame,boardgameexpansion" }));
       const candidates = $("items > item").toArray().map((item) => ({
         id: $(item).attr("id") ?? "",
         title: $(item).find("name").first().attr("value") ?? "",
         year: $(item).find("yearpublished").attr("value"),
         type: $(item).attr("type"),
       }));
-      const matches = candidates.filter((candidate) => normalizeTitle(candidate.title) === normalizeTitle(query!) && (!expectedYear || candidate.year === expectedYear));
+      const matches = candidates.filter((candidate) => normalizeTitle(candidate.title) === normalizeTitle(bggQuery) && (!expectedYear || candidate.year === expectedYear));
       const uniqueIds = [...new Set(matches.map((candidate) => candidate.id))];
       if (autoMatch && uniqueIds.length === 1 && uniqueIds[0]) {
         id = uniqueIds[0];
       } else {
         const uniqueCandidates = Array.from(new Map(candidates.map((candidate) => [candidate.id, candidate])).values());
-        return NextResponse.json({ candidates: uniqueCandidates.slice(0, 30) });
+        return NextResponse.json({ candidates: uniqueCandidates.slice(0, 30).map((candidate) => {
+          // Alias and link only: the BGG ID, release year and metadata come from BGG.
+          const matches = [...aliases, ...searchLocalGameCatalog(candidate.title)]
+            .filter((game) => game.bggId === candidate.id || (candidate.year && String(game.year) === candidate.year && normalizeTitle(game.englishTitle) === normalizeTitle(candidate.title)));
+          const uniqueMatches = [...new Map(matches.map((game) => [game.id, game])).values()];
+          const alias = uniqueMatches.length === 1 ? uniqueMatches[0] : undefined;
+          return {
+            ...candidate,
+            koreanTitle: alias?.title,
+            boardlifeUrl: alias ? `https://boardlife.co.kr/game/${alias.id}` : undefined,
+          };
+        }) });
       }
     }
     const $ = await getXml("thing", new URLSearchParams({ id, stats: "1" }));

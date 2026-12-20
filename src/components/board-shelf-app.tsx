@@ -45,7 +45,6 @@ import {
   EditOutlined,
   HeartOutlined,
   LockOutlined,
-  LinkOutlined,
   LogoutOutlined,
   MenuOutlined,
   InboxOutlined,
@@ -63,6 +62,7 @@ import { upload } from "@vercel/blob/client";
 import { BgtiGuide } from "@/components/bgti-guide";
 import { bgtiAxes, bgtiSummary, estimateBgtiWeights, normalizeBgtiWeights } from "@/lib/bgti";
 import { hasDisplayableGameDescription, hasUsableGameDescription } from "@/lib/game-description";
+import { boardlifeGameUrl, boardlifeSearchUrl, bggGameUrl } from "@/lib/game-source-links";
 import { buildTagRecommendationGroups } from "@/lib/tag-recommendations";
 import type { BoardGameMetadata, BoardlifeSearchResult, CollectionGame, GamePlaylist, GameVideo, MeetingRecommendation, MeetingRecommendationResponse, PlayPhoto } from "@/lib/types";
 
@@ -89,7 +89,7 @@ const pageMetadata = {
   recommend: { title: "모임 추천", description: "참가 인원과 취향에 맞는 게임을 찾아보세요." },
   bgti: { title: "BGTI", description: "보드게임 성향 지표와 16가지 게이머 타입을 살펴보세요." },
   playlists: { title: "플레이리스트", description: "게임을 골라 순서를 정하고, 플레이 계획을 공유하세요." },
-  registration: { title: "게임 추가", description: "Boardlife와 BGG에서 게임을 찾아 컬렉션에 등록하세요." },
+  registration: { title: "게임 추가", description: "BGG에서 게임을 찾아 컬렉션에 등록하세요." },
   detail: { title: "게임 상세", description: "보드게임 정보와 플레이 기록을 확인하세요." },
 };
 const navigationItems = [
@@ -294,7 +294,6 @@ export function BoardShelfApp() {
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   const [tagGallery, setTagGallery] = useState<{ tag: string; games: CollectionGame[]; sortLabel: string } | null>(null);
   const [loadingGameDescriptionId, setLoadingGameDescriptionId] = useState<string | null>(null);
-  const [refreshingGameImage, setRefreshingGameImage] = useState(false);
   const [bggQuery, setBggQuery] = useState("");
   const [bggCandidates, setBggCandidates] = useState<Array<{ id: string; title: string; year?: string; type?: string }>>([]);
   const [loadingBgg, setLoadingBgg] = useState(false);
@@ -452,39 +451,20 @@ export function BoardShelfApp() {
       setSearching(true);
       setSearchError(null);
       const searchWord = deferredQuery.trim().replace(/\braod\b/gi, "road");
-      let boardlifeResults: BoardlifeSearchResult[] = [];
-      try {
-        const response = await fetch(`/api/catalog/search?word=${encodeURIComponent(searchWord)}`, { signal: controller.signal });
-        const result = await response.json() as BoardlifeSearchResult[] | { message?: string };
-        if (!response.ok) throw new Error("message" in result ? result.message : "Boardlife 검색에 실패했습니다.");
-        boardlifeResults = Array.isArray(result) ? result : [];
-        if (controller.signal.aborted) return;
-        setCandidates(boardlifeResults);
-      } catch {
-        if (controller.signal.aborted) return;
-        setSearchError("Boardlife 검색에 실패했습니다.");
-      }
       try {
         if (!isAdmin || controller.signal.aborted) return;
-        const exactBoardlife = boardlifeResults.find((game) => normalizedGameTitle(game.title) === normalizedGameTitle(searchWord));
-        const bggWord = exactBoardlife?.englishTitle || searchWord;
-        const response = await fetch(`/api/bgg?${new URLSearchParams({ query: bggWord })}`, { signal: controller.signal });
-        const result = await response.json() as { candidates?: Array<{ id: string; title: string; year?: string }>; message?: string };
+        const response = await fetch(`/api/bgg?${new URLSearchParams({ query: searchWord })}`, { signal: controller.signal });
+        const result = await response.json() as { candidates?: Array<{ id: string; title: string; koreanTitle?: string; boardlifeUrl?: string; year?: string }>; message?: string };
         if (controller.signal.aborted) return;
         if (!response.ok) throw new Error(result.message ?? "BGG 검색에 실패했습니다.");
         const bggResults = (result.candidates ?? []).map((candidate): BoardlifeSearchResult => ({
-          id: `bgg-${candidate.id}`, bggId: candidate.id, title: candidate.title, englishTitle: candidate.title,
-          year: candidate.year ? Number(candidate.year) : undefined,
+          id: `bgg-${candidate.id}`, bggId: candidate.id, title: candidate.koreanTitle || candidate.title, englishTitle: candidate.title,
+          year: candidate.year ? Number(candidate.year) : undefined, boardlifeUrl: candidate.boardlifeUrl,
         }));
-        const combined = [...boardlifeResults];
-        for (const bgg of bggResults) {
-          const index = combined.findIndex((game) => game.bggId === bgg.bggId || (game.year === bgg.year && game.year !== undefined && normalizedGameTitle(game.englishTitle) === normalizedGameTitle(bgg.englishTitle)));
-          if (index >= 0) combined[index] = { ...combined[index], bggId: bgg.bggId };
-          else combined.push(bgg);
-        }
-        setCandidates(combined);
+        setCandidates(bggResults);
+        if (!bggResults.length) setSearchError("BGG 검색 결과가 없습니다. 정확한 영문명으로도 검색해 보세요.");
       } catch (error) {
-        if (!controller.signal.aborted) setSearchError(error instanceof Error ? error.message : "BGG 검색에 실패했습니다.");
+        if (!controller.signal.aborted) { setCandidates([]); setSearchError(error instanceof Error ? error.message : "BGG 검색에 실패했습니다."); }
       } finally {
         if (!controller.signal.aborted) setSearching(false);
       }
@@ -647,6 +627,7 @@ export function BoardShelfApp() {
 
   function isRegisteredCandidate(candidate: BoardlifeSearchResult) {
     return collection.some((game) => game.id === candidate.id
+      || (candidate.boardlifeUrl && boardlifeGameUrl(game.sourceUrl) === candidate.boardlifeUrl)
       || (candidate.bggId && game.id === `bgg-${candidate.bggId}`)
       || (gameSourceName(game.id) !== gameSourceName(candidate.id) && candidate.year !== undefined && game.year === candidate.year && normalizedGameTitle(game.englishTitle) === normalizedGameTitle(candidate.englishTitle)));
   }
@@ -667,51 +648,19 @@ export function BoardShelfApp() {
     setQuery(candidate.title);
     setCandidates([]);
     startDetailTransition(async () => {
-      try {
-        if (candidate.id.startsWith("bgg-")) {
-          const seed: BoardGameMetadata = { ...candidate, sourceUrl: `https://boardgamegeek.com/boardgame/${candidate.bggId}`, sourceFetchedAt: new Date().toISOString() };
-          const metadata = await getMatchingBggMetadata(seed);
-          if (!metadata) throw new Error("BGG 상세 정보를 불러오지 못했습니다.");
-          const resolved = { ...seed, ...metadata };
-          const tags = resolved.autoTags ?? [];
-          setSelected(resolved);
-          setBggQuery(resolved.englishTitle);
-          form.setFieldsValue({ ...resolved, tags, personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags, complexity: resolved.complexity, playTime: resolved.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
-          void searchRelatedVideos(resolved, true);
-          return;
-        }
-        const params = new URLSearchParams({ title: candidate.title });
-        if (candidate.englishTitle) params.set("englishTitle", candidate.englishTitle);
-        if (candidate.image) params.set("image", candidate.image);
-        if (candidate.thumbnail) params.set("thumbnail", candidate.thumbnail);
-        if (candidate.year) params.set("year", String(candidate.year));
-        const response = await fetch(`/api/catalog/games/${candidate.id}?${params.toString()}`);
-        const detail = await response.json() as BoardGameMetadata;
-        if (!response.ok) throw new Error("상세 조회 실패");
-        const resolved = { ...candidate, ...detail, bggId: detail.bggId ?? candidate.bggId, image: detail.image || candidate.image, thumbnail: detail.thumbnail || candidate.thumbnail };
-        const bggMetadata = await getMatchingBggMetadata(resolved);
-        if (bggMetadata) Object.assign(resolved, bggMetadata, {
-          thumbnail: bggMetadata.image ?? resolved.thumbnail,
-          autoTags: [...new Set([...(resolved.autoTags ?? []), ...(bggMetadata.autoTags ?? [])])],
-        });
-        setSelected(resolved);
-        setBggQuery(resolved.englishTitle || resolved.title);
-        if (!resolved.minPlayers || !resolved.maxPlayers || !resolved.playTime || !resolved.minAge) {
-          messageApi.warning("상세정보 일부를 가져오지 못했습니다. 빈 항목을 확인하고 직접 입력해 주세요.");
-        }
-        const tags = resolved.autoTags ?? [];
-        form.setFieldsValue({ ...resolved, tags, personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags, complexity: resolved.complexity, playTime: resolved.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
-        void searchRelatedVideos(resolved, true);
-      } catch {
-        messageApi.error("상세 정보를 읽지 못했습니다. 직접 입력할 수 있습니다.");
-        const fallback: BoardGameMetadata = { ...candidate, sourceUrl: candidate.id.startsWith("bgg-") ? `https://boardgamegeek.com/boardgame/${candidate.bggId}` : `https://boardlife.co.kr/game/${candidate.id}`, sourceFetchedAt: new Date().toISOString() };
-        const bggMetadata = await getMatchingBggMetadata(fallback);
-        if (bggMetadata) Object.assign(fallback, bggMetadata, { thumbnail: bggMetadata.image ?? fallback.thumbnail });
-        setSelected(fallback);
-        setBggQuery(fallback.englishTitle || fallback.title);
-        form.setFieldsValue({ ...fallback, tags: fallback.autoTags ?? [], personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags: fallback.autoTags ?? [], complexity: fallback.complexity, playTime: fallback.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
-        void searchRelatedVideos(fallback, true);
-      }
+      const seed: BoardGameMetadata = {
+        ...candidate,
+        sourceUrl: boardlifeGameUrl(candidate.boardlifeUrl) ?? bggGameUrl(candidate.id) ?? "",
+        sourceFetchedAt: new Date().toISOString(),
+      };
+      const metadata = await getMatchingBggMetadata(seed);
+      if (!metadata) messageApi.warning("BGG 상세 정보를 가져오지 못했습니다. BGG 검색을 다시 시도하세요.");
+      const resolved = { ...seed, ...metadata };
+      const tags = resolved.autoTags ?? [];
+      setSelected(resolved);
+      setBggQuery(resolved.englishTitle);
+      form.setFieldsValue({ ...resolved, tags, personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags, complexity: resolved.complexity, playTime: resolved.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
+      void searchRelatedVideos(resolved, true);
     });
   }
 
@@ -728,7 +677,7 @@ export function BoardShelfApp() {
     setSelected(game);
     setBggQuery(game.englishTitle || game.title);
     setQuery("");
-    form.setFieldsValue({ ...game, recommendationWeight: game.recommendationWeight ?? 1, bgtiWeights: normalizeBgtiWeights(game.bgtiWeights), status: game.status ?? "owned" });
+    form.setFieldsValue({ ...game, boardlifeUrl: boardlifeGameUrl(game.sourceUrl), recommendationWeight: game.recommendationWeight ?? 1, bgtiWeights: normalizeBgtiWeights(game.bgtiWeights), status: game.status ?? "owned" });
     setVideoCandidates([]);
     setVideoSearchPage(1);
     setVideoSearchPageTokens([undefined]);
@@ -848,42 +797,6 @@ export function BoardShelfApp() {
       messageApi.error(error instanceof Error ? error.message : "BGG 정보를 가져오지 못했습니다.");
     } finally {
       if (!controller.signal.aborted) setLoadingBgg(false);
-    }
-  }
-
-  async function refreshGameImage() {
-    if (!selected) return;
-    setRefreshingGameImage(true);
-    try {
-      if (!isEditingSelected) {
-        const params = new URLSearchParams({ title: selected.title, refresh: "1" });
-        if (selected.englishTitle) params.set("englishTitle", selected.englishTitle);
-        if (selected.year) params.set("year", String(selected.year));
-        if (selected.image) params.set("image", selected.image);
-        if (selected.thumbnail) params.set("thumbnail", selected.thumbnail);
-
-        const response = await fetch(`/api/catalog/games/${selected.id}?${params.toString()}`, { cache: "no-store" });
-        const metadata = await response.json() as BoardGameMetadata | { message?: string };
-        if (!response.ok || !("sourceUrl" in metadata)) throw new Error("message" in metadata ? metadata.message : "최신 게임 정보를 가져오지 못했습니다.");
-
-        const image = metadata.image ?? metadata.thumbnail;
-        if (!image) throw new Error("새 표지 사진을 찾지 못했습니다.");
-        form.setFieldValue("image", image);
-        setSelected((current) => current?.id === selected.id ? { ...current, image, thumbnail: metadata.thumbnail ?? image } : current);
-        messageApi.success("표지 사진을 불러왔습니다. 컬렉션에 저장하면 반영됩니다.");
-        return;
-      }
-
-      const response = await fetch(`/api/games/${selected.id}/metadata`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fields: ["image"] }) });
-      const result = await response.json() as { game?: CollectionGame; message?: string };
-      if (!response.ok || !result.game) throw new Error(result.message ?? "최신 게임 정보를 저장하지 못했습니다.");
-      const refreshedGame = result.game;
-      mergeGamePatch(refreshedGame.id, refreshedGame);
-      messageApi.success("표지 사진을 최신 정보로 저장했습니다.");
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : "게임 정보를 갱신하지 못했습니다.");
-    } finally {
-      setRefreshingGameImage(false);
     }
   }
 
@@ -1038,7 +951,7 @@ export function BoardShelfApp() {
     const wasEditing = isEditingSelected;
     const editReturnTarget = wasEditing ? editReturnTargetRef.current : null;
     const playCount = Number(values.plays);
-    const game: CollectionGame = { ...selected, ...values, plays: Number.isFinite(playCount) ? Math.max(0, playCount) : 0, id: selected.id, title: values.title.trim(), sourceUrl: selected.sourceUrl, sourceFetchedAt: selected.sourceFetchedAt, createdAt: new Date().toISOString() };
+    const game: CollectionGame = { ...selected, ...values, plays: Number.isFinite(playCount) ? Math.max(0, playCount) : 0, id: selected.id, title: values.title.trim(), sourceUrl: boardlifeGameUrl(values.boardlifeUrl) ?? bggGameUrl(selected.id) ?? selected.sourceUrl, sourceFetchedAt: selected.sourceFetchedAt, createdAt: new Date().toISOString() };
     setSaving(true);
     try {
       const response = await fetch("/api/games", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(game) });
@@ -1483,7 +1396,7 @@ export function BoardShelfApp() {
                       <Col xs={24} sm={8}><Statistic title="태그" value={collectionTags.length} suffix="개" /></Col>
                       </Row>
                     </Card>{updatedGames.length > 0 && <Card className="section-card updated-games-card" title="업데이트된 게임"><div className="updated-game-masonry">{updatedGames.map((game) => <button type="button" key={game.id} aria-label={`${game.title} 상세 보기`} onClick={() => viewGameDetail(game)}><Cover game={game} /></button>)}</div></Card>}<Card className="section-card recent-games-card" title="최근 등록" extra={<Typography.Text type="secondary">최근 추가한 5개 게임</Typography.Text>}>{recentGames.length ? <Carousel className="recent-game-carousel" arrows draggable dots={false} slidesToShow={5} slidesToScroll={1} responsive={[{ breakpoint: 1200, settings: { slidesToShow: 4 } }, { breakpoint: 900, settings: { slidesToShow: 3 } }, { breakpoint: 640, settings: { slidesToShow: 2 } }]}>{recentGames.map((game) => <div className="recent-game-slide" key={game.id}><button type="button" onClick={() => viewGameDetail(game)}><Cover game={game} /><Typography.Text strong ellipsis>{game.title}</Typography.Text><Typography.Text type="secondary">등록 {game.createdAt.slice(0, 10)}</Typography.Text></button></div>)}</Carousel> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="최근 등록한 게임이 없습니다." />}</Card>{popularTagGroups.length ? <div className="tag-dashboard">{popularTagGroups.map(({ tag, count, games, rankedGames }) => <Card className="section-card tag-game-card" key={tag} title={<Space size={8}><Tag color="blue">{tag}</Tag><Typography.Text type="secondary">{count}개 게임 · 메타데이터 적합도순</Typography.Text></Space>} extra={count > 5 ? <Button type="link" onClick={() => setTagGallery({ tag, games: rankedGames, sortLabel: "분류 태그와 인원·난이도·플레이 시간 적합도순" })}>더보기</Button> : null}><div className="tag-game-row">{games.map((game) => <article className="tag-game-item" key={game.id}><button className="tag-game-cover" type="button" onClick={() => viewGameDetail(game)}><Cover game={game} /></button><Typography.Text strong ellipsis>{game.title}</Typography.Text><Typography.Text type="secondary">플레이 {game.plays}회</Typography.Text>{hasPersonalRating(game) && <Space size={3}><Rate disabled allowHalf value={game.personalRating} /><Typography.Text type="secondary">{game.personalRating.toFixed(1)}</Typography.Text></Space>}</article>)}</div></Card>)}</div> : <Card className="section-card" title="시작하기"><Typography.Paragraph type="secondary">관리자 로그인 후 첫 보드게임을 등록하면 태그별 게임 목록이 표시됩니다.</Typography.Paragraph></Card>}</div>
-                  <div hidden={activeMenu !== "detail"}><Card className="section-card" title={viewingGame?.title ?? "게임 상세"}>{viewingGame ? <><div className="selected-game game-detail-header"><Cover game={viewingGame} /><div><Typography.Title level={4}>{viewingGame.title}</Typography.Title><Typography.Text type="secondary">{viewingGame.englishTitle} {viewingGame.year ? `(${viewingGame.year})` : ""}</Typography.Text><div className="game-detail-status"><GameStatusTag status={viewingGame.status} /></div></div><div className="game-detail-actions">{isAdmin && <Button type="primary" icon={<EditOutlined />} onClick={() => editGame(viewingGame)}>수정하기</Button>}<Button className="game-share-icon-button" type="text" shape="circle" icon={<ShareAltOutlined />} onClick={() => void shareGame(viewingGame)} aria-label={`${viewingGame.title} 공유하기`} title="게임 공유" /><Button className="boardlife-link-button" type="text" shape="circle" icon={gameSourceName(viewingGame.id) === "BGG" ? <LinkOutlined /> : <BoardlifeIcon />} href={viewingGame.sourceUrl} target="_blank" rel="noreferrer" aria-label={`${viewingGame.title} ${gameSourceName(viewingGame.id)} 게임 정보 열기`} title={`${gameSourceName(viewingGame.id)} 게임 정보 열기`} /></div></div><Space wrap>{viewingGame.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</Space><section className="game-description"><Typography.Title level={5}>게임 설명</Typography.Title>{isViewingGameDescriptionLoading ? <GameDescriptionLoading /> : <Typography.Paragraph>{hasDisplayableGameDescription(viewingGame.description) ? viewingGame.description : "등록된 게임 설명이 없습니다."}</Typography.Paragraph>}</section><div className="personal-review-panel"><div className="personal-review-heading"><div><Typography.Text strong>개인 평가</Typography.Text><Typography.Text type="secondary">내가 남긴 평점과 플레이 기록</Typography.Text></div>{hasPersonalRating(viewingGame) && <div className="personal-rating"><Rate disabled allowHalf value={viewingGame.personalRating} /><Typography.Text strong>{viewingGame.personalRating.toFixed(1)}</Typography.Text></div>}</div><Typography.Paragraph>{viewingGame.review || "아직 작성한 한줄 리뷰가 없습니다."}</Typography.Paragraph><Typography.Text type="secondary">플레이 {viewingGame.plays}회</Typography.Text></div><div className="game-metadata"><Typography.Text type="secondary">{viewingGame.minPlayers}-{viewingGame.maxPlayers}명 · {viewingGame.minAge}세 이상 · {viewingGame.playTime ?? "시간 미입력"}</Typography.Text></div>{viewingGame.videos.length > 0 && <section className="game-video-section"><Typography.Title level={5}><YoutubeOutlined /> 관련 YouTube 영상</Typography.Title><div className="game-video-grid">{viewingGame.videos.map((video) => <a key={video.id ?? video.youtubeId} href={video.url} target="_blank" rel="noreferrer"><img src={video.thumbnail} alt="" /><span><strong>{video.title}</strong><small>{video.channelName ?? "YouTube"}</small></span></a>)}</div></section>}{viewingGame.photos.length > 0 && <section className="play-photo-gallery-section"><Typography.Title level={5}>플레이 기록</Typography.Title><Image.PreviewGroup><div className="play-photo-grid">{viewingGame.photos.map((photo) => <figure key={photo.id}><Image src={photo.url} alt={photo.caption || `${viewingGame.title} 플레이 사진`} preview={{ mask: "확대 보기" }} /><figcaption>{photo.caption || "플레이 기록"}</figcaption></figure>)}</div></Image.PreviewGroup></section>}{similarGames.length > 0 && <section className="similar-games-section"><div className="similar-games-heading"><Typography.Title level={5}>비슷한 게임 추천</Typography.Title><Typography.Text type="secondary">내 평점을 기준으로 골랐어요.</Typography.Text></div><div className="home-game-rail similar-games-rail">{similarGames.map((game) => <button type="button" className="home-game-card" key={game.id} onClick={() => viewGameDetail(game)}><Cover game={game} /><span>{game.title}</span></button>)}</div></section>}{differentGenreGames.length > 0 && <section className="similar-games-section different-genre-section"><div className="similar-games-heading"><Typography.Title level={5}>전혀 다른 장르 추천</Typography.Title><Typography.Text type="secondary">이런 게임들은 어때요?</Typography.Text></div><div className="home-game-rail similar-games-rail">{differentGenreGames.map((game) => <button type="button" className="home-game-card" key={game.id} onClick={() => viewGameDetail(game)}><Cover game={game} /><span>{game.title}</span></button>)}</div></section>}</> : <Empty description="게임을 찾지 못했습니다." />}</Card></div>
+                  <div hidden={activeMenu !== "detail"}><Card className="section-card" title={viewingGame?.title ?? "게임 상세"}>{viewingGame ? <><div className="selected-game game-detail-header"><Cover game={viewingGame} /><div><Typography.Title level={4}>{viewingGame.title}</Typography.Title><Typography.Text type="secondary">{viewingGame.englishTitle} {viewingGame.year ? `(${viewingGame.year})` : ""}</Typography.Text><div className="game-detail-status"><GameStatusTag status={viewingGame.status} /></div></div><div className="game-detail-actions">{isAdmin && <Button type="primary" icon={<EditOutlined />} onClick={() => editGame(viewingGame)}>수정하기</Button>}<Button className="game-share-icon-button" type="text" shape="circle" icon={<ShareAltOutlined />} onClick={() => void shareGame(viewingGame)} aria-label={`${viewingGame.title} 공유하기`} title="게임 공유" /><Button className="boardlife-link-button" type="text" shape="circle" icon={<BoardlifeIcon />} href={boardlifeGameUrl(viewingGame.sourceUrl) ?? boardlifeSearchUrl(viewingGame.title, viewingGame.englishTitle)} target="_blank" rel="noreferrer" aria-label={`${viewingGame.title} Boardlife ${boardlifeGameUrl(viewingGame.sourceUrl) ? "게임 정보 열기" : "검색"}`} title={boardlifeGameUrl(viewingGame.sourceUrl) ? "Boardlife 게임 정보 열기" : "Boardlife 검색"} /></div></div><Space wrap>{viewingGame.tags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</Space><section className="game-description"><Typography.Title level={5}>게임 설명</Typography.Title>{isViewingGameDescriptionLoading ? <GameDescriptionLoading /> : <Typography.Paragraph>{hasDisplayableGameDescription(viewingGame.description) ? viewingGame.description : "등록된 게임 설명이 없습니다."}</Typography.Paragraph>}</section><div className="personal-review-panel"><div className="personal-review-heading"><div><Typography.Text strong>개인 평가</Typography.Text><Typography.Text type="secondary">내가 남긴 평점과 플레이 기록</Typography.Text></div>{hasPersonalRating(viewingGame) && <div className="personal-rating"><Rate disabled allowHalf value={viewingGame.personalRating} /><Typography.Text strong>{viewingGame.personalRating.toFixed(1)}</Typography.Text></div>}</div><Typography.Paragraph>{viewingGame.review || "아직 작성한 한줄 리뷰가 없습니다."}</Typography.Paragraph><Typography.Text type="secondary">플레이 {viewingGame.plays}회</Typography.Text></div><div className="game-metadata"><Typography.Text type="secondary">{viewingGame.minPlayers}-{viewingGame.maxPlayers}명 · {viewingGame.minAge}세 이상 · {viewingGame.playTime ?? "시간 미입력"}</Typography.Text></div>{viewingGame.videos.length > 0 && <section className="game-video-section"><Typography.Title level={5}><YoutubeOutlined /> 관련 YouTube 영상</Typography.Title><div className="game-video-grid">{viewingGame.videos.map((video) => <a key={video.id ?? video.youtubeId} href={video.url} target="_blank" rel="noreferrer"><img src={video.thumbnail} alt="" /><span><strong>{video.title}</strong><small>{video.channelName ?? "YouTube"}</small></span></a>)}</div></section>}{viewingGame.photos.length > 0 && <section className="play-photo-gallery-section"><Typography.Title level={5}>플레이 기록</Typography.Title><Image.PreviewGroup><div className="play-photo-grid">{viewingGame.photos.map((photo) => <figure key={photo.id}><Image src={photo.url} alt={photo.caption || `${viewingGame.title} 플레이 사진`} preview={{ mask: "확대 보기" }} /><figcaption>{photo.caption || "플레이 기록"}</figcaption></figure>)}</div></Image.PreviewGroup></section>}{similarGames.length > 0 && <section className="similar-games-section"><div className="similar-games-heading"><Typography.Title level={5}>비슷한 게임 추천</Typography.Title><Typography.Text type="secondary">내 평점을 기준으로 골랐어요.</Typography.Text></div><div className="home-game-rail similar-games-rail">{similarGames.map((game) => <button type="button" className="home-game-card" key={game.id} onClick={() => viewGameDetail(game)}><Cover game={game} /><span>{game.title}</span></button>)}</div></section>}{differentGenreGames.length > 0 && <section className="similar-games-section different-genre-section"><div className="similar-games-heading"><Typography.Title level={5}>전혀 다른 장르 추천</Typography.Title><Typography.Text type="secondary">이런 게임들은 어때요?</Typography.Text></div><div className="home-game-rail similar-games-rail">{differentGenreGames.map((game) => <button type="button" className="home-game-card" key={game.id} onClick={() => viewGameDetail(game)}><Cover game={game} /><span>{game.title}</span></button>)}</div></section>}</> : <Empty description="게임을 찾지 못했습니다." />}</Card></div>
                   <div hidden={activeMenu !== "collection"}><Card id="collection" className="section-card collection-card" title={<Tabs className="collection-status-tabs" activeKey={collectionStatusFilter} onChange={(key) => setCollectionStatusFilter(key as CollectionGame["status"])} items={(Object.keys(statusLabel) as CollectionGame["status"][]).map((status) => ({ key: status, label: statusLabel[status] }))} />}>
                     <div className="collection-toolbar"><Input.Search value={collectionQuery} onChange={(event) => setCollectionQuery(event.target.value)} allowClear placeholder="게임명, 영문명, 태그 검색" prefix={<SearchOutlined />} /><Typography.Text type="secondary">{filteredCollection.length}개 결과</Typography.Text></div>
                     <div className="game-grid">
@@ -1496,15 +1409,21 @@ export function BoardShelfApp() {
                   <div hidden={activeMenu !== "playlists"}>{isAdmin && <Card className="section-card playlist-editor-card" title={editingPlaylistShareId ? "플레이리스트 수정" : "새 플레이리스트"} extra={<Button type="link" onClick={startNewPlaylist}>새로 만들기</Button>}><><div className="playlist-metadata"><Input value={playlistTitle} onChange={(event) => setPlaylistTitle(event.target.value)} placeholder="플레이리스트 이름" maxLength={80} /><Input.TextArea value={playlistDescription} onChange={(event) => setPlaylistDescription(event.target.value)} placeholder="이 리스트를 만든 이유를 짧게 적어주세요." rows={2} maxLength={300} /></div><div className="playlist-builder"><section><Typography.Text strong>게임 찾기</Typography.Text><Input.Search value={playlistQuery} onChange={(event) => setPlaylistQuery(event.target.value)} allowClear placeholder="게임명, 영문명, 태그 검색" prefix={<SearchOutlined />} /><div className="playlist-game-picker">{filteredPlaylistGames.map((game) => <label key={game.id}><Checkbox checked={playlistGameIds.includes(game.id)} onChange={() => togglePlaylistGame(game.id)} /><Cover game={game} size="small" /><span><Typography.Text strong ellipsis>{game.title}</Typography.Text><Typography.Text type="secondary">{game.tags.slice(0, 2).join(" · ") || "태그 없음"}</Typography.Text></span></label>)}</div></section><section><Typography.Text strong>플레이 순서 <Typography.Text type="secondary">({selectedPlaylistGames.length}개 · 드래그로 변경)</Typography.Text></Typography.Text><div className="playlist-order-list">{selectedPlaylistGames.map((game, index) => <article draggable key={game.id} className={draggingPlaylistGameId === game.id ? "dragging" : undefined} onDragStart={() => setDraggingPlaylistGameId(game.id)} onDragEnd={() => setDraggingPlaylistGameId(null)} onDragOver={(event) => event.preventDefault()} onDrop={() => movePlaylistGame(game.id)}><span className="playlist-position">{index + 1}</span><Cover game={game} size="small" /><Typography.Text strong ellipsis>{game.title}</Typography.Text><Button type="text" danger size="small" onClick={() => togglePlaylistGame(game.id)}>제거</Button></article>)}{!selectedPlaylistGames.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="왼쪽에서 게임을 선택하세요." />}</div></section></div><div className="form-actions"><Button type="primary" loading={savingPlaylist} onClick={() => void savePlaylist()}>플레이리스트 저장</Button></div></></Card>}<Card className="section-card" title="내 플레이리스트" extra={<Typography.Text type="secondary">내가 즐기는 게임들 플레이 리스트로 공유하세요</Typography.Text>}><div className="playlist-library">{playlists.map((playlist) => <article key={playlist.shareId} className="playlist-library-item" role="link" tabIndex={0} aria-label={`${playlist.title} 소개 페이지 열기`} onClick={() => openSharedPlaylist(playlist.shareId)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openSharedPlaylist(playlist.shareId); } }}><div><Typography.Title level={5}>{playlist.title}</Typography.Title><Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>{playlist.description || "소개가 없습니다."}</Typography.Paragraph><Typography.Text type="secondary">게임 {playlist.games.length}개</Typography.Text></div><div className="playlist-library-games">{playlist.games.slice(0, 5).map((game) => <Cover game={game} size="small" key={game.id} />)}</div><Space wrap><Button size="small" onClick={(event) => { event.stopPropagation(); openSharedPlaylist(playlist.shareId); }}>소개 페이지 열기</Button><Button size="small" icon={<ShareAltOutlined />} onClick={(event) => { event.stopPropagation(); void sharePlaylist(playlist); }}>소개 페이지 공유</Button>{isAdmin && <Button size="small" onClick={(event) => { event.stopPropagation(); editPlaylist(playlist); }}>수정</Button>}{isAdmin && <Button size="small" danger onClick={(event) => { event.stopPropagation(); void deletePlaylist(playlist.shareId); }}>삭제</Button>}</Space></article>)}{!playlists.length && <Empty description="아직 만든 플레이리스트가 없습니다." image={Empty.PRESENTED_IMAGE_SIMPLE} />}</div></Card></div>
                 </Col>}
                 {activeMenu === "registration" && <Col xs={24} xl={24}>
-                  {isAdmin ? <Card id="registration" className="registration-card" title={isEditingSelected ? "게임 수정" : "게임 등록"} extra={<Tag color="blue">Boardlife · BGG</Tag>}>
+                  {isAdmin ? <Card id="registration" className="registration-card" title={isEditingSelected ? "게임 수정" : "게임 등록"} extra={<Tag color="blue">BGG</Tag>}>
                     <Typography.Paragraph type="secondary">게임명을 검색해 후보를 고른 뒤, 자동으로 채워진 정보를 확인하세요.</Typography.Paragraph>
                     <Input value={query} prefix={<SearchOutlined />} placeholder="예: 스플랜더, Splendor" onChange={(event) => { skipNextSearchQueryRef.current = null; setQuery(event.target.value); }} suffix={searching ? "검색 중" : null} />
-                    {(candidates.length > 0 || searching) && <List className="search-results" loading={searching} dataSource={candidates} renderItem={(candidate) => { const isRegistered = isRegisteredCandidate(candidate); return <List.Item className={isRegistered ? "already-registered" : undefined} onClick={isRegistered ? undefined : () => chooseCandidate(candidate)}><List.Item.Meta avatar={<Cover game={candidate} size="small" />} title={<Space size={6}><span>{candidate.title}</span><Tag color={candidate.bggId ? "blue" : "default"}>{candidate.id.startsWith("bgg-") ? "BGG" : candidate.bggId ? "Boardlife · BGG" : "Boardlife"}</Tag>{isRegistered && <Tag color="default">이미 등록되어 있습니다</Tag>}</Space>} description={`${candidate.englishTitle || "영문명 없음"} · ${candidate.year ?? "연도 미상"}`} /></List.Item>; }} />}
-                    {searchError && <Alert className="search-error" type="warning" showIcon message="일부 검색을 완료하지 못했습니다." description={searchError} />}
+                    {(candidates.length > 0 || searching) && <List className="search-results" loading={searching} dataSource={candidates} renderItem={(candidate) => { const isRegistered = isRegisteredCandidate(candidate); return <List.Item className={isRegistered ? "already-registered" : undefined} onClick={isRegistered ? undefined : () => chooseCandidate(candidate)}><List.Item.Meta avatar={<Cover game={candidate} size="small" />} title={<Space size={6}><span>{candidate.title}</span><Tag color="blue">BGG</Tag>{isRegistered && <Tag color="default">이미 등록되어 있습니다</Tag>}</Space>} description={`${candidate.englishTitle || "영문명 없음"} · ${candidate.year ?? "연도 미상"}`} /></List.Item>; }} />}
+                    {searchError && <Alert className="search-error" type="warning" showIcon message="BGG 검색 안내" description={searchError} />}
                     <Divider />
                     {selected ? <Form form={form} layout="vertical" onFinish={saveGame} requiredMark={false}>
-                      <div className="selected-game"><Cover game={selected} /><div><Typography.Title level={4}>{selected.title}</Typography.Title><Typography.Text type="secondary">{selected.englishTitle} {selected.year ? `(${selected.year})` : ""}</Typography.Text><br /><Typography.Link href={selected.sourceUrl} target="_blank">{gameSourceName(selected.id)} 원본 보기</Typography.Link></div></div>
+                      <div className="selected-game"><Cover game={selected} /><div><Typography.Title level={4}>{selected.title}</Typography.Title><Typography.Text type="secondary">{selected.englishTitle} {selected.year ? `(${selected.year})` : ""}</Typography.Text><br /><Space wrap>
+                        {bggGameUrl(selected.id) && <Typography.Link href={bggGameUrl(selected.id)} target="_blank" rel="noreferrer">BGG 원본 보기</Typography.Link>}
+                        <Typography.Link href={boardlifeGameUrl(selected.sourceUrl) ?? boardlifeSearchUrl(selected.title, selected.englishTitle)} target="_blank" rel="noreferrer">{boardlifeGameUrl(selected.sourceUrl) ? "Boardlife 원본 보기" : "Boardlife 검색"}</Typography.Link>
+                      </Space></div></div>
                       {!loadingDetail && <div className="metadata-refresh-actions"><Typography.Text strong>BGG 메타데이터 가져오기</Typography.Text><Input.Search value={bggQuery} onChange={(event) => setBggQuery(event.target.value)} onSearch={() => void searchBgg()} enterButton="BGG 검색" loading={loadingBgg} placeholder="영문 게임명" /><Typography.Text type="secondary">일치하는 게임의 메타데이터와 한글 설명을 자동으로 채웁니다. 후보가 여러 개면 게임을 직접 선택하세요.</Typography.Text>{bggCandidates.length > 0 && <List size="small" dataSource={bggCandidates} renderItem={(candidate) => <List.Item actions={[<Button key="select" size="small" loading={loadingBgg} onClick={() => void applyBggMetadata(candidate.id)}>선택</Button>]}>{candidate.title} · {candidate.year || "연도 미상"}{candidate.type === "boardgameexpansion" ? " · 확장" : ""}</List.Item>} />}</div>}
+                      <Form.Item name="boardlifeUrl" label="Boardlife 상세 링크 (선택)" extra={<Typography.Link href={boardlifeSearchUrl(selected.title, selected.englishTitle)} target="_blank" rel="noreferrer">Boardlife에서 게임 검색 후 상세 페이지 주소를 붙여넣으세요.</Typography.Link>} rules={[{ validator: (_, value) => !value || boardlifeGameUrl(value) ? Promise.resolve() : Promise.reject(new Error("Boardlife 게임 상세 페이지 주소를 입력하세요.")) }]}>
+                        <Input placeholder="https://boardlife.co.kr/game/..." allowClear />
+                      </Form.Item>
                       <Form.Item name="title" label="게임명" rules={[{ required: true, whitespace: true, message: "게임명을 입력하세요." }]}>
                         <Input />
                       </Form.Item>
@@ -1512,7 +1431,6 @@ export function BoardShelfApp() {
                       <Row gutter={10}><Col span={12}><Form.Item name="playTime" label="플레이 시간"><Input placeholder="예: 30-45분" /></Form.Item></Col><Col span={12}><Form.Item name="complexity" label="난이도"><InputNumber min={0} max={5} step={0.01} precision={2} className="full-width" /></Form.Item></Col></Row>
                       <Form.Item name="tags" label="태그"><Select mode="tags" placeholder="태그를 입력하세요" options={collectionTags.map((tag) => ({ value: tag }))} /></Form.Item>
                       <Form.Item name="description" label="게임 설명" extra="BGG 검색으로 불러오거나 직접 수정할 수 있습니다. 저장 버튼을 눌러 반영하세요."><Input.TextArea rows={6} placeholder="게임 설명을 입력하세요." /></Form.Item>
-                      <Space wrap className="metadata-refresh-actions">{!selected.id.startsWith("bgg-") && <Button loading={refreshingGameImage} onClick={() => void refreshGameImage()}>표지 사진 검색·갱신</Button>}</Space>
                       <Form.Item name="status" label="상태" initialValue="owned"><Radio.Group optionType="button" buttonStyle="solid"><Radio.Button value="owned">보유</Radio.Button><Radio.Button value="wishlist">위시리스트</Radio.Button><Radio.Button value="played">플레이 완료</Radio.Button><Radio.Button value="disposed">방출</Radio.Button></Radio.Group></Form.Item>
                       {selectedStatus === "disposed" ? <Form.Item name="disposalReason" label="방출 사유"><Select allowClear placeholder="방출한 이유를 선택하세요" options={disposalReasonOptions} /></Form.Item> : null}
                       <section className="personal-review-form"><div className="personal-review-form-heading"><Typography.Text strong>개인 기록</Typography.Text><Typography.Text type="secondary">공개 메타데이터와 별도로 내 평가를 남겨보세요.</Typography.Text></div><Form.Item name="personalRating" label="나의 평점"><Rate allowHalf /></Form.Item><Form.Item name="recommendationWeight" label="추천 가중치"><InputNumber min={0.25} max={3} step={0.25} precision={2} className="full-width" /></Form.Item><div className="bgti-weight-editor"><div className="bgti-weight-heading"><div><Typography.Text strong>BGTI 가중치</Typography.Text><Typography.Text type="secondary">{bgtiSummary(selectedBgtiWeights as CollectionGame["bgtiWeights"])}</Typography.Text></div><Button size="small" onClick={applyAutoBgtiWeights}>태그/난이도로 자동 계산</Button></div><div className="bgti-weight-grid">{bgtiAxes.map((axis) => <Form.Item key={axis.key} name={["bgtiWeights", axis.key]} label={`${axis.code} ${axis.label}`} extra={axis.description}><Slider min={1} max={5} step={0.1} marks={{ 1: "1", 3: "3", 5: "5" }} /></Form.Item>)}</div></div><Form.Item name="review" label="한줄 리뷰"><Input.TextArea rows={2} placeholder="내가 느낀 재미와 추천 이유를 남겨보세요." /></Form.Item><Form.Item label="플레이 횟수"><div className="play-count-control"><Button htmlType="button" onClick={() => adjustPlayCount(-1)} aria-label="플레이 횟수 줄이기">-</Button><Form.Item name="plays" noStyle><Input type="number" min={0} inputMode="numeric" /></Form.Item><Button htmlType="button" onClick={() => adjustPlayCount(1)} aria-label="플레이 횟수 늘리기">+</Button></div></Form.Item></section>

@@ -22,9 +22,9 @@ npm run dev
 
 YouTube 관련 영상 자동 검색을 사용하려면 Google Cloud에서 **YouTube Data API v3**를 활성화하고 `YOUTUBE_API_KEY`를 추가하세요. Vercel에서는 프로젝트 **Settings → Environment Variables**에 Production과 Preview 환경 모두 추가합니다.
 
-## Boardlife 게임 검색 카탈로그 자동 갱신
+## Boardlife 한글명·링크 참고 목록
 
-GitHub Actions의 **Boardlife catalog sync** 워크플로는 매주 일요일 오전 3:17(KST)에 기존 수집 스크립트를 실행합니다. GitHub 저장소 **Actions → Boardlife catalog sync → Run workflow**에서도 수동으로 실행할 수 있습니다.
+신규 등록의 검색 결과와 메타데이터는 BGG 공식 API에서 가져옵니다. 기존 Boardlife 카탈로그는 한글명과 상세 링크를 매칭할 때만 사용합니다. Boardlife 서버가 GitHub 호스팅 러너의 요청에 HTTP 403을 반환하여 정기 갱신은 중단했습니다. 접근이 허용되면 GitHub 저장소 **Actions → Boardlife catalog sync → Run workflow**에서 수동 갱신할 수 있습니다.
 
 - 수집은 `npm run catalog:sync-all`로 Boardlife 순위 목록을 조회합니다.
 - 수집 실패, 접근 차단, 데이터 급감(기존 ID 또는 총 게임 수의 95% 미만) 시 기존 파일을 보존합니다. 순위 목록에서 제외된 기존 게임도 검색할 수 있도록 유지합니다.
