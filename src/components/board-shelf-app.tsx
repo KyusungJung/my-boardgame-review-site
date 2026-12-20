@@ -608,7 +608,10 @@ export function BoardShelfApp() {
         if (!response.ok) throw new Error("상세 조회 실패");
         const resolved = { ...candidate, ...detail, image: detail.image || candidate.image, thumbnail: detail.thumbnail || candidate.thumbnail };
         const bggMetadata = await getMatchingBggMetadata(resolved);
-        if (bggMetadata) Object.assign(resolved, bggMetadata, { thumbnail: bggMetadata.image ?? resolved.thumbnail });
+        if (bggMetadata) Object.assign(resolved, bggMetadata, {
+          thumbnail: bggMetadata.image ?? resolved.thumbnail,
+          autoTags: [...new Set([...(resolved.autoTags ?? []), ...(bggMetadata.autoTags ?? [])])],
+        });
         setSelected(resolved);
         setBggQuery(resolved.englishTitle || resolved.title);
         if (!resolved.minPlayers || !resolved.maxPlayers || !resolved.playTime || !resolved.minAge) {
@@ -624,7 +627,7 @@ export function BoardShelfApp() {
         if (bggMetadata) Object.assign(fallback, bggMetadata, { thumbnail: bggMetadata.image ?? fallback.thumbnail });
         setSelected(fallback);
         setBggQuery(fallback.englishTitle || fallback.title);
-        form.setFieldsValue({ ...fallback, tags: [], personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags: [], complexity: fallback.complexity, playTime: fallback.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
+        form.setFieldsValue({ ...fallback, tags: fallback.autoTags ?? [], personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags: fallback.autoTags ?? [], complexity: fallback.complexity, playTime: fallback.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
         void searchRelatedVideos(fallback, true);
       }
     });
@@ -714,7 +717,10 @@ export function BoardShelfApp() {
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(result.message);
       if (result.metadata && selected) {
-        form.setFieldsValue(result.metadata);
+        form.setFieldsValue({
+          ...result.metadata,
+          tags: [...new Set([...(form.getFieldValue("tags") ?? []), ...(result.metadata.autoTags ?? [])])],
+        });
         setSelected((current) => current?.id === selected.id ? { ...current, ...result.metadata, thumbnail: result.metadata?.image ?? current.thumbnail } : current);
         messageApi.success("BGG 정보를 불러왔습니다. 확인 후 저장해 주세요.");
         return;
@@ -742,7 +748,10 @@ export function BoardShelfApp() {
       if (controller.signal.aborted) return;
       if (!response.ok || !result.metadata) throw new Error(result.message ?? "BGG 정보를 가져오지 못했습니다.");
       const metadata = Object.fromEntries(Object.entries(result.metadata).filter(([, value]) => value !== undefined));
-      form.setFieldsValue(metadata);
+      form.setFieldsValue({
+        ...metadata,
+        tags: [...new Set([...(form.getFieldValue("tags") ?? []), ...(result.metadata.autoTags ?? [])])],
+      });
       setSelected((current) => current?.id === selectedId ? { ...current, ...metadata, thumbnail: result.metadata?.image ?? current.thumbnail } : current);
       setBggCandidates([]);
       messageApi.success("BGG 정보를 불러왔습니다. 확인 후 수정 저장을 눌러 주세요.");
@@ -1381,7 +1390,7 @@ export function BoardShelfApp() {
                         <Input />
                       </Form.Item>
                       <Row gutter={10}><Col span={12}><Form.Item name="minPlayers" label="최소 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="maxPlayers" label="최대 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="bestPlayers" label="베스트 인원"><InputNumber min={1} max={20} className="full-width" /></Form.Item></Col><Col span={12}><Form.Item name="minAge" label="권장 연령"><InputNumber min={0} max={99} className="full-width" /></Form.Item></Col></Row>
-                      <Row gutter={10}><Col span={12}><Form.Item name="playTime" label="플레이 시간"><Input placeholder="예: 30-45분" /></Form.Item></Col><Col span={12}><Form.Item name="complexity" label="난이도"><InputNumber min={0} max={5} step={0.1} className="full-width" /></Form.Item></Col></Row>
+                      <Row gutter={10}><Col span={12}><Form.Item name="playTime" label="플레이 시간"><Input placeholder="예: 30-45분" /></Form.Item></Col><Col span={12}><Form.Item name="complexity" label="난이도"><InputNumber min={0} max={5} step={0.01} precision={2} className="full-width" /></Form.Item></Col></Row>
                       <Form.Item name="tags" label="태그"><Select mode="tags" placeholder="태그를 입력하세요" options={collectionTags.map((tag) => ({ value: tag }))} /></Form.Item>
                       <Form.Item name="description" label="게임 설명" extra="직접 고쳐 쓸 수 있습니다. 검색 갱신은 즉시 저장되며, 직접 수정한 내용은 수정 저장으로 반영됩니다."><Input.TextArea rows={6} placeholder="게임 설명을 입력하세요." /></Form.Item>
                       <Space wrap className="metadata-refresh-actions"><Button className="description-refresh-button" loading={refreshingGameDescription} onClick={() => void refreshGameMetadata(["description"])}>게임 설명 검색·갱신</Button><Button loading={refreshingGameImage} onClick={() => void refreshGameMetadata(["image"])}>표지 사진 검색·갱신</Button></Space>

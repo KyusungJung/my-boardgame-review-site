@@ -4,6 +4,51 @@ import { isAdmin } from "@/lib/admin-auth";
 
 export const dynamic = "force-dynamic";
 
+// Match BGG categories and mechanisms to the collection's Korean tag vocabulary.
+const bggTags: Record<string, string> = {
+  "Abstract Strategy": "추상전략",
+  "Adventure": "모험",
+  "Animals": "동물",
+  "Bluffing": "블러핑",
+  "Card Game": "카드 게임",
+  "Children's Game": "어린이게임",
+  "Deduction": "추론",
+  "Economic": "경제",
+  "Educational": "교육",
+  "Farming": "농업",
+  "Party Game": "파티 게임",
+  "Puzzle": "퍼즐",
+  "Transportation": "운송",
+  "Wargame": "워게임",
+  "Campaign / Battle Card Driven": "캠페인",
+  "Cooperative Game": "협력 게임",
+  "Deck, Bag, and Pool Building": "덱,백,풀 빌딩",
+  "Dice Rolling": "주사위 굴림",
+  "End Game Bonuses": "게임 종료 보너스",
+  "Hand Management": "핸드 관리",
+  "Negotiation": "협상",
+  "Open Drafting": "오픈 드래프팅",
+  "Point to Point Movement": "지점 간 이동",
+  "Push Your Luck": "운걸기",
+  "Resource to Move": "자원 이동",
+  "Rondel": "론델",
+  "Set Collection": "셋 컬렉션",
+  "Storytelling": "스토리텔링",
+  "Tile Placement": "타일 놓기",
+  "Track Movement": "트랙 이동",
+  "Variable Set-up": "가변 세팅",
+  "Worker Placement": "일꾼 놓기",
+  "Area Majority / Influence": "영역 영향력",
+  "Area Movement": "영역 이동",
+  "Action Points": "행동 포인트",
+  "Auction/Bidding": "경매",
+  "Modular Board": "모듈형 보드",
+  "Network and Route Building": "네트워크 및 경로 건설",
+  "Engine Building": "엔진 빌딩",
+  "Victory Points as a Resource": "자원 승점",
+  "Solo / Solitaire Game": "1인 게임",
+};
+
 export async function GET(request: NextRequest) {
   if (!isAdmin(request)) return NextResponse.json({ message: "관리자 로그인이 필요합니다." }, { status: 401 });
   const token = process.env.BGG_API_TOKEN;
@@ -58,11 +103,16 @@ export async function GET(request: NextRequest) {
       }))
       .filter(({ players, votes }) => Number.isInteger(players) && players >= (number("minplayers") ?? 1) && players <= (number("maxplayers") ?? 20) && votes > 0)
       .sort((a, b) => b.votes - a.votes || a.players - b.players);
+    const autoTags = [...new Set(item.find('link[type="boardgamecategory"], link[type="boardgamemechanic"]').toArray()
+      .map((link) => bggTags[$(link).attr("value") ?? ""])
+      .filter((tag): tag is string => Boolean(tag)))];
+    const complexity = number("averageweight");
     const metadata = {
       year: number("yearpublished"), image: item.find("image").first().text() || undefined,
       minPlayers: number("minplayers"), maxPlayers: number("maxplayers"), bestPlayers: bestPlayerPoll[0]?.players, minAge: number("minage"),
       playTime: maxTime ? `${minTime && minTime !== maxTime ? `${minTime}-` : ""}${maxTime}분` : undefined,
-      complexity: number("averageweight"),
+      complexity: complexity === undefined ? undefined : Number(complexity.toFixed(2)),
+      autoTags: autoTags.length ? autoTags : undefined,
     };
     if (!Object.values(metadata).some((value) => value !== undefined)) return NextResponse.json({ message: "BGG에서 사용할 수 있는 게임 정보를 찾지 못했습니다." }, { status: 502 });
     return NextResponse.json({ metadata });
