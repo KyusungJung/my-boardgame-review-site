@@ -607,6 +607,8 @@ export function BoardShelfApp() {
         const detail = await response.json() as BoardGameMetadata;
         if (!response.ok) throw new Error("상세 조회 실패");
         const resolved = { ...candidate, ...detail, image: detail.image || candidate.image, thumbnail: detail.thumbnail || candidate.thumbnail };
+        const bggMetadata = await getMatchingBggMetadata(resolved);
+        if (bggMetadata) Object.assign(resolved, bggMetadata, { thumbnail: bggMetadata.image ?? resolved.thumbnail });
         setSelected(resolved);
         setBggQuery(resolved.englishTitle || resolved.title);
         if (!resolved.minPlayers || !resolved.maxPlayers || !resolved.playTime || !resolved.minAge) {
@@ -618,6 +620,8 @@ export function BoardShelfApp() {
       } catch {
         messageApi.error("상세 정보를 읽지 못했습니다. 직접 입력할 수 있습니다.");
         const fallback: BoardGameMetadata = { ...candidate, sourceUrl: `https://boardlife.co.kr/game/${candidate.id}`, sourceFetchedAt: new Date().toISOString() };
+        const bggMetadata = await getMatchingBggMetadata(fallback);
+        if (bggMetadata) Object.assign(fallback, bggMetadata, { thumbnail: bggMetadata.image ?? fallback.thumbnail });
         setSelected(fallback);
         setBggQuery(fallback.englishTitle || fallback.title);
         form.setFieldsValue({ ...fallback, tags: [], personalRating: 0, recommendationWeight: 1, bgtiWeights: estimateBgtiWeights({ tags: [], complexity: fallback.complexity, playTime: fallback.playTime }), review: "", plays: 0, status: "owned", videos: [], createdAt: new Date().toISOString() });
@@ -681,6 +685,18 @@ export function BoardShelfApp() {
       });
   }
 
+  async function getMatchingBggMetadata(game: BoardGameMetadata) {
+    try {
+      const params = new URLSearchParams({ query: game.englishTitle || game.title, match: "1" });
+      if (game.year) params.set("year", String(game.year));
+      const response = await fetch(`/api/bgg?${params}`);
+      const result = await response.json() as { metadata?: Partial<BoardGameMetadata> };
+      return response.ok ? result.metadata : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function searchBgg() {
     bggRequestRef.current?.abort();
     const controller = new AbortController();
@@ -688,10 +704,21 @@ export function BoardShelfApp() {
     setLoadingBgg(true);
     setBggCandidates([]);
     try {
-      const response = await fetch(`/api/bgg?${new URLSearchParams({ query: bggQuery.trim() })}`, { signal: controller.signal });
-      const result = await response.json() as { candidates?: Array<{ id: string; title: string; year?: string; type?: string }>; message?: string };
+      const params = new URLSearchParams({ query: bggQuery.trim() });
+      if (selected && bggQuery.trim() === (selected.englishTitle || selected.title)) {
+        params.set("match", "1");
+        if (selected.year) params.set("year", String(selected.year));
+      }
+      const response = await fetch(`/api/bgg?${params}`, { signal: controller.signal });
+      const result = await response.json() as { candidates?: Array<{ id: string; title: string; year?: string; type?: string }>; metadata?: Partial<BoardGameMetadata>; message?: string };
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(result.message);
+      if (result.metadata && selected) {
+        form.setFieldsValue(result.metadata);
+        setSelected((current) => current?.id === selected.id ? { ...current, ...result.metadata, thumbnail: result.metadata?.image ?? current.thumbnail } : current);
+        messageApi.success("BGG 정보를 불러왔습니다. 확인 후 저장해 주세요.");
+        return;
+      }
       setBggCandidates(result.candidates ?? []);
       if (!result.candidates?.length) messageApi.info("BGG 검색 결과가 없습니다. 영문 이름을 확인해 주세요.");
     } catch (error) {
@@ -1349,7 +1376,7 @@ export function BoardShelfApp() {
                     <Divider />
                     {selected ? <Form form={form} layout="vertical" onFinish={saveGame} requiredMark={false}>
                       <div className="selected-game"><Cover game={selected} /><div><Typography.Title level={4}>{selected.title}</Typography.Title><Typography.Text type="secondary">{selected.englishTitle} {selected.year ? `(${selected.year})` : ""}</Typography.Text><br /><Typography.Link href={selected.sourceUrl} target="_blank">Boardlife 원본 보기</Typography.Link></div></div>
-                      {!loadingDetail && <div className="metadata-refresh-actions"><Typography.Text strong>BGG 메타데이터 가져오기</Typography.Text><Input.Search value={bggQuery} onChange={(event) => setBggQuery(event.target.value)} onSearch={() => void searchBgg()} enterButton="BGG 검색" loading={loadingBgg} placeholder="영문 게임명" /><Typography.Text type="secondary">게임을 선택하면 인원, 시간, 연령, 난이도, 이미지와 출시 연도를 양식에 채웁니다. 확인 후 저장하세요.</Typography.Text>{bggCandidates.length > 0 && <List size="small" dataSource={bggCandidates} renderItem={(candidate) => <List.Item actions={[<Button key="select" size="small" loading={loadingBgg} onClick={() => void applyBggMetadata(candidate.id)}>선택</Button>]}>{candidate.title} · {candidate.year || "연도 미상"}{candidate.type === "boardgameexpansion" ? " · 확장" : ""}</List.Item>} />}</div>}
+                      {!loadingDetail && <div className="metadata-refresh-actions"><Typography.Text strong>BGG 메타데이터 가져오기</Typography.Text><Input.Search value={bggQuery} onChange={(event) => setBggQuery(event.target.value)} onSearch={() => void searchBgg()} enterButton="BGG 검색" loading={loadingBgg} placeholder="영문 게임명" /><Typography.Text type="secondary">일치하는 게임의 메타데이터를 자동으로 채웁니다. 후보가 여러 개면 게임을 직접 선택하세요.</Typography.Text>{bggCandidates.length > 0 && <List size="small" dataSource={bggCandidates} renderItem={(candidate) => <List.Item actions={[<Button key="select" size="small" loading={loadingBgg} onClick={() => void applyBggMetadata(candidate.id)}>선택</Button>]}>{candidate.title} · {candidate.year || "연도 미상"}{candidate.type === "boardgameexpansion" ? " · 확장" : ""}</List.Item>} />}</div>}
                       <Form.Item name="title" label="게임명" rules={[{ required: true, whitespace: true, message: "게임명을 입력하세요." }]}>
                         <Input />
                       </Form.Item>
