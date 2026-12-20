@@ -119,7 +119,7 @@ function descriptionFromBoardGameGeekMarkdown(markdown: string) {
   return description.length >= 80 ? description.slice(0, 1500) : undefined;
 }
 
-async function translateToKorean(text: string) {
+export async function translateToKorean(text: string) {
   const response = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=${encodeURIComponent(text)}`, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`Translation fallback failed (${response.status})`);
   const result = await response.json() as Array<Array<[string]>>;

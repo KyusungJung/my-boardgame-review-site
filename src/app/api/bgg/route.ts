@@ -1,6 +1,7 @@
 import { load } from "cheerio";
 import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/admin-auth";
+import { translateToKorean } from "@/lib/boardgamegeek";
 
 export const dynamic = "force-dynamic";
 
@@ -107,12 +108,23 @@ export async function GET(request: NextRequest) {
       .map((link) => bggTags[$(link).attr("value") ?? ""])
       .filter((tag): tag is string => Boolean(tag)))];
     const complexity = number("averageweight");
+    const englishDescription = load(item.find("description").first().text()).text().replace(/\s+/g, " ").trim();
+    let description: string | undefined;
+    if (englishDescription) {
+      try {
+        const translated = await translateToKorean(englishDescription.slice(0, 1500));
+        if (translated && /[\uac00-\ud7a3]/.test(translated)) description = translated;
+      } catch (error) {
+        console.warn("BGG description translation failed", error);
+      }
+    }
     const metadata = {
       year: number("yearpublished"), image: item.find("image").first().text() || undefined,
       minPlayers: number("minplayers"), maxPlayers: number("maxplayers"), bestPlayers: bestPlayerPoll[0]?.players, minAge: number("minage"),
       playTime: maxTime ? `${minTime && minTime !== maxTime ? `${minTime}-` : ""}${maxTime}분` : undefined,
       complexity: complexity === undefined ? undefined : Number(complexity.toFixed(2)),
       autoTags: autoTags.length ? autoTags : undefined,
+      description,
     };
     if (!Object.values(metadata).some((value) => value !== undefined)) return NextResponse.json({ message: "BGG에서 사용할 수 있는 게임 정보를 찾지 못했습니다." }, { status: 502 });
     return NextResponse.json({ metadata });
