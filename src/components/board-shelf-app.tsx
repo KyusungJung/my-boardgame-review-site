@@ -85,16 +85,16 @@ function GameDetailMetadata({ game }: { game: CollectionGame }) {
   const players = game.minPlayers != null && game.maxPlayers != null
     ? `${game.minPlayers === game.maxPlayers ? game.minPlayers : `${game.minPlayers}-${game.maxPlayers}`}명`
     : game.minPlayers != null ? `${game.minPlayers}명 이상` : game.maxPlayers != null ? `${game.maxPlayers}명 이하` : undefined;
-  const [ranking, setRanking] = useState<number | null | undefined>(undefined);
+  const [bggStats, setBggStats] = useState<{ rank: number | null; rating: number | null } | null>(null);
   const [rankFailed, setRankFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     fetch(`/api/games/${encodeURIComponent(game.id)}/rank`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("BGG rank unavailable");
-        return response.json() as Promise<{ rank: number | null }>;
+        return response.json() as Promise<{ rank: number | null; rating: number | null }>;
       })
-      .then(({ rank }) => { if (!controller.signal.aborted) setRanking(rank); })
+      .then((stats) => { if (!controller.signal.aborted) setBggStats(stats); })
       .catch(() => { if (!controller.signal.aborted) setRankFailed(true); });
     return () => controller.abort();
   }, [game.id]);
@@ -112,7 +112,15 @@ function GameDetailMetadata({ game }: { game: CollectionGame }) {
   const complexity = game.complexity != null && game.complexity > 0 && game.complexity <= 5 ? game.complexity : undefined;
   return (
     <section className="game-metadata" aria-label="게임 메타정보">
-      <Typography.Title level={5}>게임 정보</Typography.Title>
+      <div className="game-metadata-heading">
+        <Typography.Title level={5}>게임 정보</Typography.Title>
+        <div className="game-bgg-rating" aria-live="polite">
+          <span className={`game-bgg-rating-badge${bggStats?.rating != null ? "" : " unavailable"}`}>
+            {bggStats?.rating != null ? bggStats.rating.toFixed(1) : "–"}
+          </span>
+          <span className="game-bgg-rating-label"><strong>BGG 평점</strong><small>{rankFailed ? "확인 불가" : !bggStats ? "불러오는 중" : bggStats.rating == null ? "평점 없음" : "10점 만점"}</small></span>
+        </div>
+      </div>
       <dl className="game-metadata-primary">
         {primary.map(({ label, value, icon }) => (
           <div key={label} className="game-metadata-stat">
@@ -130,7 +138,7 @@ function GameDetailMetadata({ game }: { game: CollectionGame }) {
         </div>
         <div className="game-metadata-stat">
           <dt><TrophyOutlined /> BGG 전체 순위</dt>
-          <dd aria-live="polite">{rankFailed ? "확인 불가" : ranking === undefined ? "불러오는 중…" : ranking === null ? "순위 없음" : `${ranking.toLocaleString("ko-KR")}위`}</dd>
+          <dd aria-live="polite">{rankFailed ? "확인 불가" : !bggStats ? "불러오는 중…" : bggStats.rank === null ? "순위 없음" : `${bggStats.rank.toLocaleString("ko-KR")}위`}</dd>
         </div>
       </dl>
       {secondary.length > 0 && <dl className="game-metadata-secondary">

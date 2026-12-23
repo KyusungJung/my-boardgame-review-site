@@ -26,16 +26,18 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (!bggId) {
       const $ = await getBggXml("search", new URLSearchParams({ query: game.englishTitle || game.title, type: "boardgame,boardgameexpansion", exact: "1" }), token);
       const candidates = $("items > item").toArray().filter((item) => !game.year || $(item).find("yearpublished").attr("value") === String(game.year));
-      if (candidates.length !== 1) return NextResponse.json({ rank: null });
+      if (candidates.length !== 1) return NextResponse.json({ rank: null, rating: null });
       bggId = $(candidates[0]).attr("id");
     }
-    if (!bggId || !/^\d+$/.test(bggId)) return NextResponse.json({ rank: null });
+    if (!bggId || !/^\d+$/.test(bggId)) return NextResponse.json({ rank: null, rating: null });
     const $ = await getBggXml("thing", new URLSearchParams({ id: bggId, stats: "1" }), token);
     const item = $("items > item").first();
     if (item.attr("id") !== bggId) throw new Error("BGG returned an unexpected game");
     const value = Number(item.find('statistics ratings ranks rank[name="boardgame"]').attr("value"));
     const rank = Number.isSafeInteger(value) && value > 0 ? value : null;
-    return NextResponse.json({ rank }, { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600" } });
+    const average = Number(item.find("statistics ratings average").attr("value"));
+    const rating = Number.isFinite(average) && average >= 1 && average <= 10 ? average : null;
+    return NextResponse.json({ rank, rating }, { headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=3600" } });
   } catch (error) {
     console.error("Failed to fetch BGG rank", error);
     return NextResponse.json({ message: "BGG 순위를 불러오지 못했습니다." }, { status: 502 });

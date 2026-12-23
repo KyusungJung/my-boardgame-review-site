@@ -135,6 +135,13 @@ body { margin: 0; color: rgba(0, 0, 0, .88); font-family: var(--font-sans); }
 .personal-review-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }.personal-review-heading > div:first-child { display: grid; gap: 2px; }.personal-review-heading .ant-typography-secondary { font-size: 12px; }.personal-rating { display: flex; flex: none; align-items: center; gap: 6px; }.personal-rating .ant-rate { color: #faad14; }
 .personal-review-panel .ant-typography-paragraph { margin: 0; white-space: pre-wrap; } .game-metadata { margin: 20px 0 18px; }
 .game-metadata .ant-typography { margin-bottom: 10px; }
+.game-metadata-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.game-metadata-heading .ant-typography { margin: 0; }
+.game-bgg-rating { display: flex; align-items: center; gap: 9px; }
+.game-bgg-rating-badge { display: grid; place-items: center; width: 49px; height: 54px; flex: none; clip-path: polygon(50% 0, 96% 25%, 96% 75%, 50% 100%, 4% 75%, 4% 25%); background: #26734d; color: #fff; font-size: 21px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.game-bgg-rating-badge.unavailable { background: #64748b; }
+.game-bgg-rating-label { display: grid; gap: 2px; color: var(--navy); font-size: 13px; }
+.game-bgg-rating-label small { color: #536779; font-size: 11px; }
 .game-metadata-primary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0; padding: 1px; border-radius: 10px; background: #dce6f0; overflow: hidden; }
 .game-metadata-stat { min-width: 0; padding: 16px 20px; background: #f5f9ff; }
 .game-metadata-stat dt { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; color: #536779; font-size: 13px; font-weight: 500; }
