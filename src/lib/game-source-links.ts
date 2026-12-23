@@ -19,3 +19,7 @@ export function bggGameUrl(id: string) {
   const match = id.match(/^bgg-(\d+)$/);
   return match ? `https://boardgamegeek.com/boardgame/${match[1]}` : undefined;
 }
+
+export function bggSearchUrl(title: string, englishTitle?: string) {
+  return `https://boardgamegeek.com/geeksearch.php?${new URLSearchParams({ action: "search", objecttype: "boardgame", q: englishTitle || title })}`;
+}
